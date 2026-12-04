@@ -12,12 +12,12 @@ def _doc(con, loja_id, data):
         "VALUES ('pedido', '(teste)', ?, ?, 'revisado')", (loja_id, data)).lastrowid
 
 
-def _item(con, doc_id, descricao, unidade, qtd_milesimos, liquido_centavos, categoria=None):
+def _item(con, doc_id, descricao, unidade, qtd_milesimos, liquido_centavos, categoria=None, codigo=None):
     cat_id = con.execute("SELECT id FROM categoria WHERE nome = ?", (categoria,)).fetchone()[0] if categoria else None
     con.execute(
-        "INSERT INTO item (documento_id, seq, descricao_lida, quantidade_milesimos, unidade, "
-        "preco_unitario_centavos, valor_total_centavos, categoria_id) VALUES (?, 1, ?, ?, ?, ?, ?, ?)",
-        (doc_id, descricao, qtd_milesimos, unidade,
+        "INSERT INTO item (documento_id, seq, descricao_lida, codigo, quantidade_milesimos, unidade, "
+        "preco_unitario_centavos, valor_total_centavos, categoria_id) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)",
+        (doc_id, descricao, codigo, qtd_milesimos, unidade,
          round(liquido_centavos * 1000 / qtd_milesimos), liquido_centavos, cat_id))
 
 
@@ -58,6 +58,27 @@ def test_sem_historico_nao_tem_variacao(con):
     prod = laranja["grupos"][0]["produtos"][0]
     assert prod["variacao_pct"] is None and prod["preco_anterior_centavos"] is None
     assert prod["melhor_loja"] is None              # uma loja só
+
+
+def test_mesmo_codigo_na_mesma_loja_e_um_so_produto(con):
+    """Mesma loja + mesmo código = mesmo produto, mesmo com a descrição impressa diferente."""
+    frescor = _loja(con, "Frescor")
+    # Mesmo código 777 na Frescor, mas a nota imprimiu de dois jeitos.
+    _item(con, _doc(con, frescor, "2026-11-01"), "MACA FUJI KG", "KG", 1000, 800, "Frutas", codigo="777")
+    _item(con, _doc(con, frescor, "2026-11-20"), "MAÇA FUJI GRAUDA KG", "KG", 1000, 900, "Frutas", codigo="777")
+    p = precos.painel(con)
+    assert p["resumo"]["produtos"] == 1                 # um só produto, não dois
+    maca = p["grupos"][0]["produtos"][0]
+    assert maca["compras"] == 2
+    assert maca["preco_atual_centavos"] == 900 and maca["preco_anterior_centavos"] == 800
+
+
+def test_codigos_diferentes_continuam_separados(con):
+    """Códigos diferentes na mesma loja seguem sendo produtos distintos."""
+    frescor = _loja(con, "Frescor")
+    _item(con, _doc(con, frescor, "2026-11-01"), "MACA FUJI KG", "KG", 1000, 800, "Frutas", codigo="777")
+    _item(con, _doc(con, frescor, "2026-11-01"), "MACA GALA KG", "KG", 1000, 700, "Frutas", codigo="778")
+    assert precos.painel(con)["resumo"]["produtos"] == 2
 
 
 def test_unidades_diferentes_nao_se_misturam(con):
