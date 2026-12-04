@@ -66,6 +66,28 @@ def test_lanca_com_itens_aprende_e_bloqueia_duplicado(con):
         cupons.lancar(con, de_novo["cupom"], conta_id=conta)
 
 
+def test_sugere_nome_usual_pelo_codigo_da_loja(con):
+    conta, padaria, carnes = _ids(con)
+    # Lança o cupom da padaria: grava os itens com código (ex.: MORT DF SEARA KG, cód. 5595).
+    cupons.lancar(con, cupons.ler_sefaz_html(AMOSTRA.read_bytes()),
+                  conta_id=conta, categorias={1: carnes, 2: padaria})
+    # Nova compra na MESMA loja, MESMO código 5595, mas com a descrição escrita diferente.
+    cupom = {"emitente": {"cnpj": "05932696000108"},
+             "itens": [{"seq": 1, "descricao": "MORTADELA SEARA", "codigo": "5595"},
+                       {"seq": 2, "descricao": "MORT DF SEARA KG", "codigo": "5595"},
+                       {"seq": 3, "descricao": "ITEM NOVO SEM HISTORICO", "codigo": "9999"}]}
+    cupons.sugerir_categorias(con, cupom)
+    itens = cupom["itens"]
+    # Código conhecido com descrição diferente → sugere o nome usual.
+    assert itens[0]["nome_sugerido"] == "MORT DF SEARA KG"
+    # Mesmo código, mas a descrição já é a usual → nada a sugerir.
+    assert itens[1]["nome_sugerido"] is None
+    # Código sem histórico → nada a sugerir.
+    assert itens[2]["nome_sugerido"] is None
+    # E a categoria continua sendo aprendida pelo código (como já era).
+    assert itens[0]["categoria_sugerida"] == carnes
+
+
 def test_api_ler_e_lancar(cliente):
     r = cliente.post("/api/cupons/ler", files={"arquivo": ("ideal.html", AMOSTRA.read_bytes(), "text/html")})
     assert r.status_code == 200 and r.json()["conferencia"]["confere"]

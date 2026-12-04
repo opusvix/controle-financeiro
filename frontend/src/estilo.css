@@ -391,3 +391,8 @@ fieldset.ficha-conta legend { color: var(--suave); padding: 0 6px; font-size: 13
 .autocompletar-item { display: block; width: 100%; text-align: left; background: transparent; border: 0;
   border-radius: 6px; padding: 8px 10px; color: var(--texto); font-size: 15px; }
 .autocompletar-item.ativo, .autocompletar-item:hover { background: var(--painel-2); }
+
+/* Cupom: sugestão de nome usual por código */
+.nome-usual { display: inline-block; margin-top: 4px; padding: 2px 8px; font-size: 12px;
+  background: transparent; border: 1px dashed var(--laranja); color: var(--laranja-texto); border-radius: 999px; }
+.nome-usual:hover { background: var(--painel-2); }
