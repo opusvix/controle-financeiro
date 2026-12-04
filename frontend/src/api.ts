@@ -196,7 +196,7 @@ function qsFiltro(f: FiltroTransacoes): string {
 export type ItemCupom = {
   seq: number; descricao: string; codigo: string | null; quantidade_milesimos: number;
   unidade: string; preco_unitario_centavos: number; valor_total_centavos: number;
-  desconto_centavos: number; categoria_sugerida?: number | null;
+  desconto_centavos: number; categoria_sugerida?: number | null; nome_sugerido?: string | null;
 };
 export type Cupom = {
   origem: string; tipo_documento: string; chave: string | null;

@@ -276,6 +276,19 @@ def sugerir_categorias(con: sqlite3.Connection, cupom: dict) -> None:
                             (i["descricao"],)).fetchone()
             sug = r[0] if r else None
         i["categoria_sugerida"] = sug or padrao_loja
+        # Nome usual: mesmo código na mesma loja costuma ser o mesmo produto. Se já comprei esse
+        # código antes com um nome diferente, sugiro o nome mais usado (a pessoa aplica se quiser).
+        i["nome_sugerido"] = None
+        if loja and i.get("codigo"):
+            rn = con.execute(
+                """SELECT i.descricao_lida, COUNT(*) n FROM item i JOIN documento d ON d.id = i.documento_id
+                   WHERE d.estabelecimento_id = ? AND i.codigo = ?
+                     AND i.descricao_lida IS NOT NULL AND trim(i.descricao_lida) <> ''
+                   GROUP BY i.descricao_lida ORDER BY n DESC, MAX(i.id) DESC LIMIT 1""",
+                (loja["id"], i["codigo"])).fetchone()
+            usual = rn["descricao_lida"] if rn else None
+            if usual and usual.strip().upper() != (i["descricao"] or "").strip().upper():
+                i["nome_sugerido"] = usual
 
 
 def preparar(con: sqlite3.Connection, cupom: dict) -> dict:

@@ -169,9 +169,14 @@ export default function Cupons() {
             <tbody>
               {c.itens.map((i) => (
                 <tr key={`${lido.arquivo}-${i.seq}`}>
-                  <td><input className="cel-nome" defaultValue={i.descricao}
+                  <td><input className="cel-nome" value={i.descricao}
                     onChange={(e) => editarItem(i.seq, { descricao: e.target.value })} />
-                    {i.codigo && <small> cód. {i.codigo}</small>}</td>
+                    {i.codigo && <small> cód. {i.codigo}</small>}
+                    {i.nome_sugerido && i.nome_sugerido !== i.descricao && (
+                      <button type="button" className="nome-usual" title="Usar o nome que você já usou para este código"
+                        onClick={() => editarItem(i.seq, { descricao: i.nome_sugerido!, nome_sugerido: null })}>
+                        ✨ usar "{i.nome_sugerido}"</button>
+                    )}</td>
                   <td><input className="cel-num" type="number" step="0.001" min="0"
                     defaultValue={i.quantidade_milesimos / 1000}
                     onChange={(e) => editarItem(i.seq, { quantidade_milesimos: Math.round(Number(e.target.value) * 1000) })} /></td>
