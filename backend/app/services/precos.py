@@ -70,10 +70,11 @@ def _variacao(atual: int, anterior: int | None) -> float | None:
 def painel(con: sqlite3.Connection, meses: int = 24) -> dict:
     """Agrupa os itens de cupom por produto e devolve, por categoria, a evolução de preço."""
     linhas = con.execute(
-        """SELECT i.descricao_lida, i.unidade, i.quantidade_milesimos,
+        """SELECT i.descricao_lida, i.codigo, i.unidade, i.quantidade_milesimos,
                   (i.valor_total_centavos - i.desconto_centavos) AS liquido,
                   COALESCE(t.data, substr(d.data_emissao, 1, 10)) AS data,
                   COALESCE(e.nome, 'Loja não identificada') AS loja,
+                  e.id AS loja_id,
                   c.nome AS categoria, COALESCE(m.nome, c.nome) AS categoria_mae, c.id AS categoria_id
            FROM item i
            LEFT JOIN transacao t ON t.id = i.transacao_id
@@ -85,11 +86,24 @@ def painel(con: sqlite3.Connection, meses: int = 24) -> dict:
              AND ((t.id IS NOT NULL AND t.ignorar = 0) OR (i.transacao_id IS NULL AND d.id IS NOT NULL))
            ORDER BY data""").fetchall()
 
+    # Identidade do produto pelo CÓDIGO da loja: na mesma loja, o mesmo código é o mesmo produto,
+    # mesmo que a descrição impressa venha escrita diferente de uma compra pra outra (pedido do João).
+    # Escolhemos UMA chave de texto por (loja, código) — a mais frequente — e usamos ela em todos os
+    # itens daquele código. Itens sem código, ou sem loja identificada, continuam agrupando pelo texto;
+    # e o texto também é o que liga o mesmo produto ENTRE lojas diferentes (onde o código muda).
+    canonico: dict[tuple, Counter] = {}
+    for r in linhas:
+        if r["loja_id"] and r["codigo"]:
+            chave = _chave_produto(r["descricao_lida"])
+            if chave:
+                canonico.setdefault((r["loja_id"], r["codigo"]), Counter())[chave] += 1
+    canonico_chave = {k: c.most_common(1)[0][0] for k, c in canonico.items()}
+
     # Agrupa por (produto, unidade base). Unidades diferentes do mesmo texto viram produtos
     # separados (ex.: ovo "por dúzia" × ovo "por unidade") para não comparar coisas incomparáveis.
     produtos: dict[tuple[str, str], dict] = {}
     for r in linhas:
-        chave = _chave_produto(r["descricao_lida"])
+        chave = canonico_chave.get((r["loja_id"], r["codigo"])) or _chave_produto(r["descricao_lida"])
         if not chave:
             continue
         unid = _unidade_base(r["unidade"])
