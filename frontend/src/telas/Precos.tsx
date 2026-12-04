@@ -87,7 +87,8 @@ function Produto({ p }: { p: ProdutoPreco }) {
           ? <small className="suave">1ª compra</small>
           : <b className={v > 0 ? "neg" : v < 0 ? "pos" : "suave"}>{v > 0 ? "↑" : v < 0 ? "↓" : "="} {pct(v)}</b>}
           {p.preco_anterior_centavos != null && (
-            <small className="dica-linha">antes {reais(p.preco_anterior_centavos)}</small>)}</td>
+            <small className="dica-linha">
+              {p.data_anterior ? dataBR(p.data_anterior) : "antes"} · {reais(p.preco_anterior_centavos)}</small>)}</td>
         <td>{p.lojas > 1 && p.melhor_loja
           ? <>{p.melhor_loja} <small className="dica-linha">{porUnidade(p.por_loja[0].preco_centavos, p.unidade)}</small></>
           : <small className="suave">uma loja só</small>}</td>
