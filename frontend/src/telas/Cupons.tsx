@@ -186,7 +186,10 @@ export default function Cupons() {
                     onChange={(e) => { const v = paraCentavos(e.target.value); if (v !== null) editarItem(i.seq, { preco_unitario_centavos: v }); }} /></td>
                   <td><input className="cel-num" defaultValue={valorEdit(i.valor_total_centavos)}
                     onChange={(e) => { const v = paraCentavos(e.target.value); if (v !== null) editarItem(i.seq, { valor_total_centavos: v }); }} />
-                    {i.desconto_centavos > 0 && <small> (−{reais(i.desconto_centavos)})</small>}</td>
+                    {i.desconto_centavos > 0 && (
+                      <small className="liquido-cupom" title="O valor cheio menos o desconto do cupom. É este líquido que entra na despesa.">
+                        −{reais(i.desconto_centavos)} desc. → <b>{reais(i.valor_total_centavos - i.desconto_centavos)}</b></small>
+                    )}</td>
                   <td><Categorias lista={categorias.dados ?? []} valor={cats[i.seq] ?? ""}
                     aoMudar={(v) => setCats({ ...cats, [i.seq]: v })} /></td>
                   <td><button type="button" className="lixo-linha" title="Descartar esta linha"
