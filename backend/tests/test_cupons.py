@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,37 @@ def test_sugere_nome_usual_pelo_codigo_da_loja(con):
     assert itens[2]["nome_sugerido"] is None
     # E a categoria continua sendo aprendida pelo código (como já era).
     assert itens[0]["categoria_sugerida"] == carnes
+
+
+def test_pago_em_pontos_reduz_a_despesa_sem_mexer_no_preco(con):
+    """Pontos de fidelidade (Stix) = redutor da despesa, como cashback: a transação
+    fica com o valor que realmente saiu da conta; o preço do item não muda."""
+    conta, padaria, carnes = _ids(con)
+    c = cupons.ler_sefaz_html(AMOSTRA.read_bytes())
+    bruto = c["valor_pagar_centavos"]          # 2917 (líquido dos itens)
+    r = cupons.lancar(con, c, conta_id=conta, categorias={1: carnes, 2: padaria},
+                      pago_pontos_centavos=300)
+    assert r["valor_centavos"] == bruto - 300          # o que saiu da conta
+    assert r["valor_documento_centavos"] == bruto      # valor do cupom
+    assert r["pago_pontos_centavos"] == 300
+    t = con.execute("SELECT valor_centavos FROM transacao WHERE id = ?", (r["transacao_id"],)).fetchone()
+    assert t["valor_centavos"] == bruto - 300
+    # O documento guarda o valor cheio e registra os pontos no leitura_json.
+    d = con.execute("SELECT valor_total_centavos, leitura_json FROM documento WHERE id = ?",
+                    (r["documento_id"],)).fetchone()
+    assert d["valor_total_centavos"] == bruto
+    assert json.loads(d["leitura_json"])["pago_pontos_centavos"] == 300
+    # O preço líquido do item (para a tela Preços) continua pelo valor real, sem desconto de pontos.
+    p = con.execute("SELECT preco_liquido_unitario_centavos FROM v_preco ORDER BY item_id LIMIT 1").fetchone()
+    assert p["preco_liquido_unitario_centavos"] == round(412 * 1000 / 106)
+
+
+def test_pontos_nao_podem_cobrir_o_cupom_inteiro(con):
+    conta, padaria, carnes = _ids(con)
+    c = cupons.ler_sefaz_html(AMOSTRA.read_bytes())
+    with pytest.raises(RegraViolada, match="pontos"):
+        cupons.lancar(con, c, conta_id=conta, categorias={1: carnes, 2: padaria},
+                      pago_pontos_centavos=c["valor_pagar_centavos"])
 
 
 def test_api_ler_e_lancar(cliente):

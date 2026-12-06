@@ -337,7 +337,7 @@ def _estabelecimento(con: sqlite3.Connection, emit: dict) -> int | None:
 def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
            cartao_id: int | None = None, data: date | None = None, descricao: str | None = None,
            categorias: dict[int, int] | None = None, arquivo: str = "",
-           so_precos: bool = False) -> dict:
+           pago_pontos_centavos: int = 0, so_precos: bool = False) -> dict:
     """Grava documento + transação (despesa ou despesa_cartao) + itens com categoria.
 
     categorias: {seq do item: categoria_id}. Item sem categoria fica com a categoria
@@ -345,6 +345,11 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
 
     so_precos: cupom antigo cuja despesa já está no app (veio do Mobills). Grava só o
     documento e os itens, para o histórico de preços; não cria transação.
+
+    pago_pontos_centavos: parte do cupom quitada com pontos de fidelidade (Stix, etc.),
+    que NÃO sai de nenhuma conta. É um redutor da despesa (mesma ideia do cashback):
+    a despesa lançada = valor do cupom − pontos, para o saldo e a conciliação baterem
+    com o que realmente saiu da conta. Os preços dos itens ficam intactos.
     """
     if not so_precos and bool(conta_id) == bool(cartao_id):
         raise RegraViolada("Escolha uma conta OU um cartão para pagar o cupom")
@@ -368,6 +373,14 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
     valor = sum(i["valor_total_centavos"] - i["desconto_centavos"] for i in itens)
     if valor <= 0:
         raise RegraViolada("O valor líquido do cupom precisa ser maior que zero")
+    pontos = pago_pontos_centavos or 0
+    if pontos < 0:
+        raise RegraViolada("Os pontos de fidelidade não podem ser negativos")
+    if pontos >= valor:
+        raise RegraViolada("Os pontos não podem cobrir o valor todo do cupom "
+                           "(precisa sobrar algum valor em dinheiro)")
+    cupom["pago_pontos_centavos"] = pontos      # fica registrado no leitura_json
+    valor_dinheiro = valor - pontos             # o que de fato sai da conta/cartão
     if data is None:
         data = (datetime.fromisoformat(cupom["emissao"]).date() if cupom.get("emissao") else date.today())
     emit = cupom.get("emitente") or {}
@@ -387,7 +400,7 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
     ids = [None] if so_precos else svc.criar(con, NovaTransacao(
         tipo="despesa_cartao" if cartao_id else "despesa",
         descricao=descricao or _limpo(emit.get("nome")) or "Cupom",
-        valor_centavos=valor, data=data, conta_id=conta_id, cartao_id=cartao_id,
+        valor_centavos=valor_dinheiro, data=data, conta_id=conta_id, cartao_id=cartao_id,
         categoria_id=principal if len(usadas) <= 1 else None,
         estabelecimento_id=loja, documento_id=doc))
     with con:
@@ -398,5 +411,6 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
             [(ids[0], doc, i["seq"], i.get("codigo"), i["descricao"], i["quantidade_milesimos"],
               i["unidade"], i["preco_unitario_centavos"], i["desconto_centavos"],
               i["valor_total_centavos"], i["categoria_id"]) for i in itens])
-    return {"documento_id": doc, "transacao_id": ids[0], "valor_centavos": valor,
+    return {"documento_id": doc, "transacao_id": ids[0], "valor_centavos": valor_dinheiro,
+            "valor_documento_centavos": valor, "pago_pontos_centavos": pontos,
             "itens": len(itens), "categorias": len(usadas), "so_precos": so_precos}

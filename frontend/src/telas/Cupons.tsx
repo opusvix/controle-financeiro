@@ -16,6 +16,7 @@ export default function Cupons() {
   const [lido, setLido] = useState<CupomLido | null>(null);
   const [cats, setCats] = useState<Record<number, string>>({});
   const [pagoCom, setPagoCom] = useState("");
+  const [pontos, setPontos] = useState("");   // parte paga em pontos de fidelidade (não sai da conta)
   const [data, setData] = useState("");
   const [descricao, setDescricao] = useState("");
   const [soPrecos, setSoPrecos] = useState(false);
@@ -38,6 +39,7 @@ export default function Cupons() {
     setData(r.cupom.emissao ? r.cupom.emissao.slice(0, 10) : "");
     setDescricao(r.cupom.emitente.nome);
     setSoPrecos(!!r.despesa_parecida);   // a despesa já está no app: só os preços
+    setPontos("");
     const p = r.pagamento_sugerido;
     setPagoCom(p?.cartao_id ? `cartao:${p.cartao_id}` : p?.conta_id ? `conta:${p.conta_id}` : "");
   }
@@ -60,17 +62,19 @@ export default function Cupons() {
     if (!lido) return;
     if (!soPrecos && !pagoCom) return setMsg({ ok: false, texto: "Escolha a conta ou o cartão usado no pagamento." });
     const [tipo, id] = pagoCom.split(":");
+    const pts = !soPrecos ? (paraCentavos(pontos) || 0) : 0;
     setOcupado(true);
     try {
       const r = await api.lancarCupom({
         cupom: lido.cupom, arquivo: lido.arquivo, data: data || null, descricao,
         conta_id: tipo === "conta" ? Number(id) : null, cartao_id: tipo === "cartao" ? Number(id) : null,
         categorias: Object.fromEntries(Object.entries(cats).filter(([, v]) => v).map(([k, v]) => [k, Number(v)])),
+        pago_pontos_centavos: pts,
         so_precos: soPrecos,
       });
       setMsg({ ok: true, texto: r.so_precos
         ? `Preços registrados: ${r.itens} itens (${reais(r.valor_centavos)}). Nenhuma despesa foi criada.`
-        : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens. Veja em Transações.` });
+        : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens${pts > 0 ? ` (${reais(pts)} pagos em pontos, fora da conta)` : ""}. Veja em Transações.` });
       setLido(null); setQr(null);
     } catch (e) { setMsg({ ok: false, texto: (e as Error).message }); }
     finally { setOcupado(false); }
@@ -91,6 +95,8 @@ export default function Cupons() {
   // Conferência AO VIVO: recalcula enquanto o João corrige os itens.
   const somaItens = c ? c.itens.reduce((s, i) => s + i.valor_total_centavos - i.desconto_centavos, 0) : 0;
   const confere = c ? somaItens === c.valor_pagar_centavos : false;
+  const pontosCent = paraCentavos(pontos) || 0;          // parte paga em pontos de fidelidade
+  const emDinheiro = somaItens - pontosCent;             // o que de fato sai da conta/cartão
   return (
     <>
       <header className="topo"><h1>Cupons</h1></header>
@@ -163,6 +169,17 @@ export default function Cupons() {
                 </optgroup>
               </select></label>
             {cartoes.dados?.length === 0 && <p className="suave">Nenhum cartão cadastrado ainda. <Link to="/cartoes">Cadastrar cartão de crédito</Link></p>}
+            <label>🎁 Pago em pontos de fidelidade <small>(Stix, etc. — não sai da conta; opcional)</small>
+              <input className="cel-num" inputMode="decimal" placeholder="0,00"
+                value={pontos} onChange={(e) => setPontos(e.target.value)} /></label>
+            {pontosCent > 0 && (
+              <p className={emDinheiro > 0 ? "dica" : "erro"}>
+                {emDinheiro > 0
+                  ? <>Vai sair da conta <b>{reais(emDinheiro)}</b> + <b>{reais(pontosCent)}</b> em pontos
+                      = {reais(somaItens)}. A despesa lançada será <b>{reais(emDinheiro)}</b> (os pontos entram como redutor, igual ao cashback).</>
+                  : <>Os pontos ({reais(pontosCent)}) não podem cobrir o cupom inteiro ({reais(somaItens)}): precisa sobrar algum valor em dinheiro.</>}
+              </p>
+            )}
           </div>}
           <table className="tabela cupom-itens">
             <thead><tr><th>Item</th><th>Qtde.</th><th>Un.</th><th>Unit.</th><th>Total</th><th>Categoria</th><th aria-label="Descartar"></th></tr></thead>
