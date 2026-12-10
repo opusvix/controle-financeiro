@@ -91,6 +91,20 @@ export default function Cupons() {
     setCats((cs) => { const n = { ...cs }; delete n[seq]; return n; });
   }
 
+  /** Acrescenta uma linha em branco para um item que o leitor não pegou (ex.: a última linha). */
+  function adicionarItem() {
+    setLido((l) => {
+      if (!l) return l;
+      const prox = l.cupom.itens.reduce((m, i) => Math.max(m, i.seq), 0) + 1;
+      const novo = {
+        seq: prox, descricao: "", codigo: null, quantidade_milesimos: 1000, unidade: "UN",
+        preco_unitario_centavos: 0, valor_total_centavos: 0, desconto_centavos: 0,
+        categoria_sugerida: null, nome_sugerido: null,
+      };
+      return { ...l, cupom: { ...l.cupom, itens: [...l.cupom.itens, novo] } };
+    });
+  }
+
   const c = lido?.cupom;
   // Conferência AO VIVO: recalcula enquanto o João corrige os itens.
   const somaItens = c ? c.itens.reduce((s, i) => s + i.valor_total_centavos - i.desconto_centavos, 0) : 0;
@@ -215,6 +229,13 @@ export default function Cupons() {
               ))}
             </tbody>
           </table>
+          <button type="button" className="add-item" onClick={adicionarItem}>
+            ➕ Adicionar item
+          </button>
+          {!confere && somaItens < c.valor_pagar_centavos && (
+            <p className="dica">Faltam {reais(c.valor_pagar_centavos - somaItens)} para bater com o total do cupom.
+              Se o leitor deixou passar uma linha, use <b>➕ Adicionar item</b> e preencha nome, valor e categoria.</p>
+          )}
           <div className="form espaco">
             <div className="duas">
               <label>Data<input type="date" value={data} onChange={(e) => setData(e.target.value)} /></label>
