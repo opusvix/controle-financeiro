@@ -400,3 +400,8 @@ fieldset.ficha-conta legend { color: var(--suave); padding: 0 6px; font-size: 13
 /* Cupom: líquido do item quando há desconto no cupom */
 .liquido-cupom { display: block; margin-top: 4px; font-size: 12px; color: var(--verde); }
 .liquido-cupom b { color: var(--verde); }
+
+/* Cupom: adicionar um item que o leitor não pegou */
+.add-item { margin: 8px 0 0; padding: 6px 12px; font-size: 14px; cursor: pointer;
+  background: transparent; border: 1px dashed var(--laranja); color: var(--laranja-texto); border-radius: 8px; }
+.add-item:hover { background: var(--painel-2); }
