@@ -35,6 +35,19 @@ def _sem_acento(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode("ascii")
 
 
+def _norm_codigo(codigo: str | None) -> str | None:
+    """Casa o código lido pela foto com o da SEFAZ ignorando zeros à esquerda.
+
+    O leitor de foto completa o código com zeros ("4" vira "0004"); a página da
+    SEFAZ grava como vem ("4"). Sem isso, o MESMO produto, lido pelos dois
+    caminhos na mesma loja, viraria duas linhas na tela Preços. Tirar os zeros
+    da frente faz "4" == "0004". Mantém o original quando não há zero a tirar.
+    """
+    if not codigo:
+        return codigo
+    return str(codigo).strip().lstrip("0") or "0"
+
+
 def _chave_produto(descricao: str) -> str:
     """Texto da nota -> identidade estável do produto (maiúsculas, sem acento/unidade/código)."""
     s = _sem_acento(descricao).upper()
@@ -96,14 +109,14 @@ def painel(con: sqlite3.Connection, meses: int = 24) -> dict:
         if r["loja_id"] and r["codigo"]:
             chave = _chave_produto(r["descricao_lida"])
             if chave:
-                canonico.setdefault((r["loja_id"], r["codigo"]), Counter())[chave] += 1
+                canonico.setdefault((r["loja_id"], _norm_codigo(r["codigo"])), Counter())[chave] += 1
     canonico_chave = {k: c.most_common(1)[0][0] for k, c in canonico.items()}
 
     # Agrupa por (produto, unidade base). Unidades diferentes do mesmo texto viram produtos
     # separados (ex.: ovo "por dúzia" × ovo "por unidade") para não comparar coisas incomparáveis.
     produtos: dict[tuple[str, str], dict] = {}
     for r in linhas:
-        chave = canonico_chave.get((r["loja_id"], r["codigo"])) or _chave_produto(r["descricao_lida"])
+        chave = canonico_chave.get((r["loja_id"], _norm_codigo(r["codigo"]))) or _chave_produto(r["descricao_lida"])
         if not chave:
             continue
         unid = _unidade_base(r["unidade"])
