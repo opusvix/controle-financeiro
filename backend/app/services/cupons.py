@@ -267,7 +267,8 @@ def sugerir_categorias(con: sqlite3.Connection, cupom: dict) -> None:
         sug = None
         if loja and i.get("codigo"):
             r = con.execute("""SELECT i.categoria_id FROM item i JOIN documento d ON d.id = i.documento_id
-                               WHERE d.estabelecimento_id = ? AND i.codigo = ? AND i.categoria_id IS NOT NULL
+                               WHERE d.estabelecimento_id = ? AND ltrim(i.codigo, '0') = ltrim(?, '0')
+                                 AND i.categoria_id IS NOT NULL
                                ORDER BY i.id DESC LIMIT 1""", (loja["id"], i["codigo"])).fetchone()
             sug = r[0] if r else None
         if sug is None:
@@ -282,7 +283,7 @@ def sugerir_categorias(con: sqlite3.Connection, cupom: dict) -> None:
         if loja and i.get("codigo"):
             rn = con.execute(
                 """SELECT i.descricao_lida, COUNT(*) n FROM item i JOIN documento d ON d.id = i.documento_id
-                   WHERE d.estabelecimento_id = ? AND i.codigo = ?
+                   WHERE d.estabelecimento_id = ? AND ltrim(i.codigo, '0') = ltrim(?, '0')
                      AND i.descricao_lida IS NOT NULL AND trim(i.descricao_lida) <> ''
                    GROUP BY i.descricao_lida ORDER BY n DESC, MAX(i.id) DESC LIMIT 1""",
                 (loja["id"], i["codigo"])).fetchone()

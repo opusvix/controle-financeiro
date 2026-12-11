@@ -73,6 +73,18 @@ def test_mesmo_codigo_na_mesma_loja_e_um_so_produto(con):
     assert maca["preco_atual_centavos"] == 900 and maca["preco_anterior_centavos"] == 800
 
 
+def test_codigo_com_zeros_a_esquerda_casa_com_sem_zeros(con):
+    """Mesmo produto lido pela SEFAZ ("4") e pela foto ("0004") é um só produto."""
+    perim = _loja(con, "PERIM")
+    _item(con, _doc(con, perim, "2026-11-01"), "PAO FRANCES KG", "KG", 1000, 800, "Padaria", codigo="4")
+    _item(con, _doc(con, perim, "2026-11-20"), "PAO FRANCES KG", "KG", 1000, 900, "Padaria", codigo="0004")
+    p = precos.painel(con)
+    assert p["resumo"]["produtos"] == 1                 # une os dois, não vira duas linhas
+    pao = p["grupos"][0]["produtos"][0]
+    assert pao["compras"] == 2
+    assert pao["preco_atual_centavos"] == 900 and pao["preco_anterior_centavos"] == 800
+
+
 def test_codigos_diferentes_continuam_separados(con):
     """Códigos diferentes na mesma loja seguem sendo produtos distintos."""
     frescor = _loja(con, "Frescor")

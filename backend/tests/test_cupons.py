@@ -89,6 +89,19 @@ def test_sugere_nome_usual_pelo_codigo_da_loja(con):
     assert itens[0]["categoria_sugerida"] == carnes
 
 
+def test_codigo_com_zeros_a_esquerda_casa_na_sugestao(con):
+    """Código lido pela foto ("05595") casa com o da SEFAZ ("5595") na sugestão."""
+    conta, padaria, carnes = _ids(con)
+    cupons.lancar(con, cupons.ler_sefaz_html(AMOSTRA.read_bytes()),
+                  conta_id=conta, categorias={1: carnes, 2: padaria})
+    # Mesma loja, MESMO produto, mas o código veio completado com zero (como a foto faz).
+    cupom = {"emitente": {"cnpj": "05932696000108"},
+             "itens": [{"seq": 1, "descricao": "MORTADELA OUTRO NOME", "codigo": "05595"}]}
+    cupons.sugerir_categorias(con, cupom)
+    assert cupom["itens"][0]["categoria_sugerida"] == carnes           # categoria casou
+    assert cupom["itens"][0]["nome_sugerido"] == "MORT DF SEARA KG"    # nome usual casou
+
+
 def test_pago_em_pontos_reduz_a_despesa_sem_mexer_no_preco(con):
     """Pontos de fidelidade (Stix) = redutor da despesa, como cashback: a transação
     fica com o valor que realmente saiu da conta; o preço do item não muda."""
