@@ -74,7 +74,7 @@ export default function Cupons() {
       });
       setMsg({ ok: true, texto: r.so_precos
         ? `Preços registrados: ${r.itens} itens (${reais(r.valor_centavos)}). Nenhuma despesa foi criada.`
-        : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens${pts > 0 ? ` (${reais(pts)} pagos em pontos, fora da conta)` : ""}. Veja em Transações.` });
+        : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens${pts > 0 ? ` (${reais(pts)} pagos em pontos/crédito da loja, fora da conta)` : ""}. Veja em Transações.` });
       setLido(null); setQr(null);
     } catch (e) { setMsg({ ok: false, texto: (e as Error).message }); }
     finally { setOcupado(false); }
@@ -183,15 +183,15 @@ export default function Cupons() {
                 </optgroup>
               </select></label>
             {cartoes.dados?.length === 0 && <p className="suave">Nenhum cartão cadastrado ainda. <Link to="/cartoes">Cadastrar cartão de crédito</Link></p>}
-            <label>🎁 Pago em pontos de fidelidade <small>(Stix, etc. — não sai da conta; opcional)</small>
+            <label>🎁 Pago em pontos ou crédito da loja <small>(Stix, crédito loja, vale — não sai da conta; opcional)</small>
               <input className="cel-num" inputMode="decimal" placeholder="0,00"
                 value={pontos} onChange={(e) => setPontos(e.target.value)} /></label>
             {pontosCent > 0 && (
               <p className={emDinheiro > 0 ? "dica" : "erro"}>
                 {emDinheiro > 0
-                  ? <>Vai sair da conta <b>{reais(emDinheiro)}</b> + <b>{reais(pontosCent)}</b> em pontos
-                      = {reais(somaItens)}. A despesa lançada será <b>{reais(emDinheiro)}</b> (os pontos entram como redutor, igual ao cashback).</>
-                  : <>Os pontos ({reais(pontosCent)}) não podem cobrir o cupom inteiro ({reais(somaItens)}): precisa sobrar algum valor em dinheiro.</>}
+                  ? <>Vai sair da conta <b>{reais(emDinheiro)}</b> + <b>{reais(pontosCent)}</b> em pontos/crédito
+                      = {reais(somaItens)}. A despesa lançada será <b>{reais(emDinheiro)}</b> (os pontos/crédito entram como redutor, igual ao cashback).</>
+                  : <>Os pontos/crédito ({reais(pontosCent)}) não podem cobrir o cupom inteiro ({reais(somaItens)}): precisa sobrar algum valor em dinheiro.</>}
               </p>
             )}
           </div>}
