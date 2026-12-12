@@ -22,6 +22,7 @@ export default function Cupons() {
   const [soPrecos, setSoPrecos] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [confirmarPontos, setConfirmarPontos] = useState(false);   // pergunta antes de lançar sem crédito/pontos
 
   async function enviarFoto(f: File | undefined) {
     if (!f) return;
@@ -40,6 +41,7 @@ export default function Cupons() {
     setDescricao(r.cupom.emitente.nome);
     setSoPrecos(!!r.despesa_parecida);   // a despesa já está no app: só os preços
     setPontos("");
+    setConfirmarPontos(false);
     const p = r.pagamento_sugerido;
     setPagoCom(p?.cartao_id ? `cartao:${p.cartao_id}` : p?.conta_id ? `conta:${p.conta_id}` : "");
   }
@@ -61,6 +63,9 @@ export default function Cupons() {
   async function lancar() {
     if (!lido) return;
     if (!soPrecos && !pagoCom) return setMsg({ ok: false, texto: "Escolha a conta ou o cartão usado no pagamento." });
+    // A SEFAZ não mostra crédito da loja/pontos; só a pessoa sabe. Como a despesa do cupom não
+    // deixa editar o valor depois, pergunta uma vez quando o campo 🎁 ficou vazio.
+    if (!soPrecos && !pontos.trim() && !confirmarPontos) { setConfirmarPontos(true); return; }
     const [tipo, id] = pagoCom.split(":");
     const pts = !soPrecos ? (paraCentavos(pontos) || 0) : 0;
     setOcupado(true);
@@ -75,7 +80,7 @@ export default function Cupons() {
       setMsg({ ok: true, texto: r.so_precos
         ? `Preços registrados: ${r.itens} itens (${reais(r.valor_centavos)}). Nenhuma despesa foi criada.`
         : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens${pts > 0 ? ` (${reais(pts)} pagos em pontos/crédito da loja, fora da conta)` : ""}. Veja em Transações.` });
-      setLido(null); setQr(null);
+      setLido(null); setQr(null); setConfirmarPontos(false);
     } catch (e) { setMsg({ ok: false, texto: (e as Error).message }); }
     finally { setOcupado(false); }
   }
@@ -185,7 +190,7 @@ export default function Cupons() {
             {cartoes.dados?.length === 0 && <p className="suave">Nenhum cartão cadastrado ainda. <Link to="/cartoes">Cadastrar cartão de crédito</Link></p>}
             <label>🎁 Pago em pontos ou crédito da loja <small>(Stix, crédito loja, vale — não sai da conta; opcional)</small>
               <input className="cel-num" inputMode="decimal" placeholder="0,00"
-                value={pontos} onChange={(e) => setPontos(e.target.value)} /></label>
+                value={pontos} onChange={(e) => { setPontos(e.target.value); setConfirmarPontos(false); }} /></label>
             {pontosCent > 0 && (
               <p className={emDinheiro > 0 ? "dica" : "erro"}>
                 {emDinheiro > 0
@@ -242,8 +247,18 @@ export default function Cupons() {
               <label>Descrição<input value={descricao} onChange={(e) => setDescricao(e.target.value)} /></label>
             </div>
             <p className="suave">Item sem categoria recebe a categoria mais usada neste cupom.</p>
-            <footer><button onClick={() => setLido(null)}>Descartar</button>
-              <button className="primario" disabled={ocupado || !!lido.ja_lancado} onClick={lancar}>{soPrecos ? "Registrar preços" : "Lançar cupom"}</button></footer>
+            {confirmarPontos ? (
+              <div className="confirma-pontos">
+                <p>🎁 <b>Pagou parte com pontos de fidelidade ou crédito da loja?</b> A SEFAZ não mostra isso na nota, e depois de lançar o valor do cupom <b>não pode ser alterado</b>. Se sim, volte e preencha o campo "Pago em pontos ou crédito da loja".</p>
+                <footer>
+                  <button type="button" onClick={() => setConfirmarPontos(false)}>Voltar e preencher</button>
+                  <button type="button" className="primario" disabled={ocupado} onClick={lancar}>Paguei tudo em dinheiro/cartão — lançar</button>
+                </footer>
+              </div>
+            ) : (
+              <footer><button onClick={() => setLido(null)}>Descartar</button>
+                <button className="primario" disabled={ocupado || !!lido.ja_lancado} onClick={lancar}>{soPrecos ? "Registrar preços" : "Lançar cupom"}</button></footer>
+            )}
           </div>
         </section>
       )}
