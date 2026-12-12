@@ -405,3 +405,7 @@ fieldset.ficha-conta legend { color: var(--suave); padding: 0 6px; font-size: 13
 .add-item { margin: 8px 0 0; padding: 6px 12px; font-size: 14px; cursor: pointer;
   background: transparent; border: 1px dashed var(--laranja); color: var(--laranja-texto); border-radius: 8px; }
 .add-item:hover { background: var(--painel-2); }
+.confirma-pontos { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--laranja);
+  border-radius: 8px; background: var(--painel-2); }
+.confirma-pontos p { margin: 0 0 10px; font-size: 14px; }
+.confirma-pontos footer { display: flex; gap: 8px; justify-content: flex-end; }
