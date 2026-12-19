@@ -17,15 +17,35 @@ if "%~1"=="/continuar" goto build
 cd /d "%RAIZ%"
 set BRANCH=
 for /f "delims=" %%b in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set BRANCH=%%b
-if /i "%BRANCH%"=="main" (
-    echo [1/5] Atualizando o codigo ^(git pull no main^)...
-    git pull --ff-only
-    if errorlevel 1 echo     Aviso: nao deu pra atualizar agora - seguindo com o codigo que esta no PC.
-) else (
+if /i not "%BRANCH%"=="main" (
     echo [1/5] Branch atual "%BRANCH%" nao e main - pulando o git pull.
+    goto relancar
 )
+echo [1/5] Atualizando o codigo (git pull no main)...
+git pull --ff-only
+if not errorlevel 1 goto relancar
+rem O pull falhou. Se ha arquivo rastreado alterado no PC, foi isso que travou:
+rem seguir empacotaria o codigo ANTIGO sem ninguem perceber, entao paramos.
+rem Sem alteracao local, a falha e de rede (sem internet / GitHub fora): segue.
+git update-index -q --refresh
+git diff --quiet HEAD
+if errorlevel 1 goto pull_bloqueado
+echo     Aviso: sem conexao com o GitHub - seguindo com o codigo que esta no PC.
+:relancar
 call "%~f0" /continuar
 exit /b %errorlevel%
+
+:pull_bloqueado
+echo.
+echo ============================================================================
+echo  PAREI: o git pull falhou e ha arquivos alterados neste PC.
+echo  Se eu seguisse, o .exe sairia com o codigo ANTIGO.
+echo  Arquivos alterados:
+git status --short --untracked-files=no
+echo  Guarde ou descarte essas alteracoes e rode de novo.
+echo ============================================================================
+pause
+exit /b 1
 
 :build
 cd /d "%RAIZ%\backend"

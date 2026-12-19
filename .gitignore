@@ -35,5 +35,10 @@ build/
 *.manifest
 importacao_*.txt
 *.tsbuildinfo
-contas_resultado.txt
 _texto/
+
+# Relatórios dos scripts de importação (gravados na raiz do repositório).
+# Trazem saldos e nomes de lojas REAIS: nunca versionar.
+contas_resultado.txt
+cartoes_resultado.txt
+cartoes_simulacao.txt
