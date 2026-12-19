@@ -409,3 +409,8 @@ fieldset.ficha-conta legend { color: var(--suave); padding: 0 6px; font-size: 13
   border-radius: 8px; background: var(--painel-2); }
 .confirma-pontos p { margin: 0 0 10px; font-size: 14px; }
 .confirma-pontos footer { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* Campo de senha da fatura .xlsx do C6 (input + botão "Reler") */
+.linha-senha { display: flex; gap: 8px; align-items: center; }
+.linha-senha input { flex: 1; }
+.linha-senha button { white-space: nowrap; }

@@ -95,10 +95,13 @@ def aplicar(dados: AplicarIn, c=Depends(con)):
 
 @router.post("/fatura/analisar")
 async def analisar_fatura(arquivo: UploadFile = File(...), cartao_id: int = Form(...),
-                          competencia: str = Form(...), c=Depends(con)):
-    """Não grava nada: lê o arquivo da fatura e cruza com a fatura do cartão na competência."""
+                          competencia: str = Form(...), senha: str | None = Form(None),
+                          c=Depends(con)):
+    """Não grava nada: lê o arquivo da fatura e cruza com a fatura do cartão na competência.
+
+    senha: só para o XLSX do C6, que vem protegido (costuma ser o CPF). Nunca é gravada."""
     try:
-        lido = fatura_leitor.ler(arquivo.filename or "", await arquivo.read(), competencia)
+        lido = fatura_leitor.ler(arquivo.filename or "", await arquivo.read(), competencia, senha)
         resultado = conciliacao_fatura.conciliar(c, cartao_id, competencia, lido)
     except fatura_leitor.FaturaInvalida as e:
         raise HTTPException(422, str(e)) from e
@@ -112,15 +115,16 @@ class FaturaPastaIn(BaseModel):
     arquivo: str
     cartao_id: int
     competencia: str
+    senha: str | None = None
 
 
 @router.post("/fatura/analisar-pasta")
 def analisar_fatura_pasta(dados: FaturaPastaIn, c=Depends(con)):
-    """Lê UM arquivo de fatura (.csv/.pdf) escolhido de uma pasta do próprio PC e cruza
+    """Lê UM arquivo de fatura (.xlsx/.csv/.pdf) escolhido de uma pasta do próprio PC e cruza
     com a fatura da competência. A tela guarda a última pasta usada."""
-    nome, conteudo = pasta_local.ler_arquivo(dados.pasta, dados.arquivo, [".csv", ".pdf"])
+    nome, conteudo = pasta_local.ler_arquivo(dados.pasta, dados.arquivo, [".xlsx", ".csv", ".pdf"])
     try:
-        lido = fatura_leitor.ler(nome, conteudo, dados.competencia)
+        lido = fatura_leitor.ler(nome, conteudo, dados.competencia, dados.senha)
         resultado = conciliacao_fatura.conciliar(c, dados.cartao_id, dados.competencia, lido)
     except fatura_leitor.FaturaInvalida as e:
         raise HTTPException(422, str(e)) from e

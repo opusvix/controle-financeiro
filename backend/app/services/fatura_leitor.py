@@ -18,11 +18,15 @@ import csv
 import io
 import re
 import unicodedata
-from datetime import datetime
+from datetime import date, datetime
 
 
 class FaturaInvalida(ValueError):
     """Arquivo que não dá para ler como fatura (vira HTTP 422)."""
+
+
+class FaturaProtegida(FaturaInvalida):
+    """Fatura .xlsx do C6 protegida por senha: a tela deve pedir a senha e tentar de novo."""
 
 
 def _sem_acento(s: str) -> str:
@@ -56,6 +60,21 @@ def _parcela(txt: str) -> tuple[int | None, int | None]:
     return None, None
 
 
+def _acrescentar(linhas: list[dict], pagamentos: list[dict], *, data: str, descricao: str,
+                 centavos: int, parcela_txt: str, final: str, categoria: str) -> None:
+    """Monta a linha normalizada e a coloca na lista certa (compra x pagamento da fatura)."""
+    descricao = (descricao or "").strip() or "(sem descrição)"
+    pnum, ptot = _parcela(parcela_txt)
+    linha = {"data": data, "descricao": descricao, "valor_centavos": centavos,
+             "parcela": pnum, "total_parcelas": ptot, "final": final, "categoria_texto": categoria}
+    # Pagamento da fatura: negativo e com cara de pagamento -> fora dos itens
+    # (vira "Pagamento de fatura" na conta). Estorno/crédito (negativo, sem "pagamento") fica como item.
+    if centavos < 0 and "pagamento" in _sem_acento(descricao):
+        pagamentos.append(linha)
+    else:
+        linhas.append(linha)
+
+
 def ler_c6_csv(conteudo: bytes) -> dict:
     texto = conteudo.decode("utf-8-sig", errors="replace")
     leitor = csv.DictReader(io.StringIO(texto), delimiter=";")
@@ -81,22 +100,129 @@ def ler_c6_csv(conteudo: bytes) -> dict:
             data = datetime.strptime(dstr, "%d/%m/%Y").date().isoformat()
         except ValueError:
             continue
-        descricao = col(row, "Descrição") or "(sem descrição)"
-        pnum, ptot = _parcela(col(row, "Parcela"))
-        linha = {"data": data, "descricao": descricao, "valor_centavos": centavos,
-                 "parcela": pnum, "total_parcelas": ptot,
-                 "final": col(row, "Final do Cartão"), "categoria_texto": col(row, "Categoria")}
-        # Pagamento da fatura: negativo e com cara de pagamento -> fora dos itens.
-        if centavos < 0 and "pagamento" in _sem_acento(descricao):
-            pagamentos.append(linha)
-        else:
-            linhas.append(linha)
+        _acrescentar(linhas, pagamentos, data=data, descricao=col(row, "Descrição"),
+                     centavos=centavos, parcela_txt=col(row, "Parcela"),
+                     final=col(row, "Final do Cartão"), categoria=col(row, "Categoria"))
     if not linhas and not pagamentos:
         raise FaturaInvalida("O arquivo parece uma fatura do C6, mas nenhuma linha "
                              "tinha data e valor válidos.")
+    return _resultado(linhas, pagamentos)
+
+
+def _resultado(linhas: list[dict], pagamentos: list[dict]) -> dict:
     return {"banco": "C6", "linhas": linhas, "pagamentos": pagamentos,
             "total_compras": sum(l["valor_centavos"] for l in linhas),
             "total_pagamentos": sum(p["valor_centavos"] for p in pagamentos)}
+
+
+# --- Leitura do XLSX do C6 ---------------------------------------------------
+#
+# O "Excel" que o C6 exporta vem CRIPTOGRAFADO (OLE2/senha, costuma ser o CPF do
+# titular). Um xlsx comum é um zip (começa com "PK"); o protegido é um contêiner
+# OLE2 (começa com D0 CF 11 E0). Quando é protegido, decifra com a senha
+# (msoffcrypto-tool) antes de abrir com o openpyxl. A senha nunca é guardada.
+_OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+def _abrir_xlsx(conteudo: bytes, senha: str | None) -> io.BytesIO:
+    if conteudo[:2] == b"PK":                      # xlsx comum (zip), sem senha
+        return io.BytesIO(conteudo)
+    if conteudo[:8] != _OLE2:
+        raise FaturaInvalida("Não reconheci o arquivo como um .xlsx de fatura do C6.")
+    if not (senha or "").strip():
+        raise FaturaProtegida("Esta fatura do C6 está protegida por senha. "
+                              "Informe a senha (costuma ser o seu CPF, só números) e tente de novo.")
+    try:
+        import msoffcrypto
+    except ImportError as e:                        # pragma: no cover
+        raise FaturaInvalida("Para ler a fatura .xlsx protegida é preciso a biblioteca "
+                             "msoffcrypto-tool.") from e
+    buf = io.BytesIO()
+    try:
+        oficial = msoffcrypto.OfficeFile(io.BytesIO(conteudo))
+        oficial.load_key(password=senha.strip())
+        oficial.decrypt(buf)
+    except Exception as e:
+        raise FaturaProtegida("Não consegui abrir a fatura com essa senha. Confira a senha "
+                              "(costuma ser o CPF, só números, sem pontos nem traço).") from e
+    buf.seek(0)
+    return buf
+
+
+def _valor_centavos(v) -> int | None:
+    """A célula do valor pode vir como número (openpyxl) ou texto."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return round(float(v) * 100)
+    return _centavos(str(v))
+
+
+def _data_iso(v) -> str | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    try:
+        return datetime.strptime(str(v).strip(), "%d/%m/%Y").date().isoformat()
+    except ValueError:
+        return None
+
+
+def ler_c6_xlsx(conteudo: bytes, senha: str | None = None) -> dict:
+    """Lê a fatura do C6 em XLSX (a planilha que o app/banco exporta; vem com senha).
+
+    Mesmas colunas do CSV, mas a 1ª linha é um título ("Nome: ... Cartão C6 ...") e os
+    valores vêm como número. Procura a linha de cabeçalho pelas colunas conhecidas.
+    """
+    from openpyxl import load_workbook
+
+    buf = _abrir_xlsx(conteudo, senha)
+    try:
+        wb = load_workbook(buf, data_only=True, read_only=True)
+    except FaturaInvalida:
+        raise
+    except Exception as e:
+        raise FaturaInvalida("Não consegui ler a planilha da fatura do C6.") from e
+    ws = wb.worksheets[0]
+
+    obrig = ["data de compra", "descricao", "valor (em r$)"]
+    campos: dict[str, int] = {}
+    linhas: list[dict] = []
+    pagamentos: list[dict] = []
+    for row in ws.iter_rows(values_only=True):
+        celulas = list(row)
+        if not campos:
+            # acha o cabeçalho: a linha que tem as colunas conhecidas (pula o título).
+            nomes = {_sem_acento(str(c)): i for i, c in enumerate(celulas) if c not in (None, "")}
+            if all(c in nomes for c in obrig):
+                campos = nomes
+            continue
+
+        def cel(nome: str):
+            i = campos.get(_sem_acento(nome))
+            return celulas[i] if i is not None and i < len(celulas) else None
+
+        data = _data_iso(cel("Data de Compra"))
+        centavos = _valor_centavos(cel("Valor (em R$)"))
+        if data is None or centavos is None:
+            continue
+        def txt(nome: str) -> str:
+            v = cel(nome)
+            return "" if v is None else str(v).strip()
+        _acrescentar(linhas, pagamentos, data=data, descricao=txt("Descrição"),
+                     centavos=centavos, parcela_txt=txt("Parcela"),
+                     final=txt("Final do Cartão"), categoria=txt("Categoria"))
+    if not campos:
+        raise FaturaInvalida("Não reconheci as colunas da fatura do C6 no XLSX. Esperava "
+                             "'Data de compra', 'Descrição' e 'Valor (em R$)'.")
+    if not linhas and not pagamentos:
+        raise FaturaInvalida("Reconheci a fatura do C6, mas nenhuma linha tinha data e valor válidos.")
+    return _resultado(linhas, pagamentos)
 
 
 # --- Leitura de PDF (Banco do Brasil e Mercado Pago) -------------------------
@@ -180,9 +306,12 @@ def _banco_do_pdf(texto: str) -> str | None:
     return None
 
 
-def ler(nome_arquivo: str, conteudo: bytes, competencia: str | None = None) -> dict:
-    """Escolhe o leitor pelo arquivo: CSV do C6 ou PDF (BB / Mercado Pago)."""
+def ler(nome_arquivo: str, conteudo: bytes, competencia: str | None = None,
+        senha: str | None = None) -> dict:
+    """Escolhe o leitor pelo arquivo: XLSX ou CSV do C6, ou PDF (BB / Mercado Pago)."""
     nome = (nome_arquivo or "").lower()
+    if nome.endswith(".xlsx"):
+        return ler_c6_xlsx(conteudo, senha)
     if nome.endswith(".pdf"):
         texto = _texto_pdf(conteudo)
         banco = _banco_do_pdf(texto)

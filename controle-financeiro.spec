@@ -13,7 +13,10 @@ binaries = []
 hiddenimports = collect_submodules("uvicorn")
 
 # A janela nativa (pywebview) e seus backends costumam escapar à análise automática.
-for pacote in ("webview",):
+# msoffcrypto-tool decifra a fatura .xlsx do C6 (protegida por senha): ele escolhe o
+# parser do formato em tempo de execução, então os submódulos escapam à análise estática
+# do PyInstaller e precisam ser coletados à mão, senão o .exe quebra ao abrir o .xlsx.
+for pacote in ("webview", "msoffcrypto"):
     d, b, h = collect_all(pacote)
     datas += d
     binaries += b
