@@ -1,0 +1,23 @@
+# Finais de linha consistentes. Os arquivos de texto ficam em LF no repositório;
+# cada PC converte no checkout conforme o seu core.autocrlf. Isso evita o Git
+# marcar um arquivo como "modificado" só por causa de CRLF/LF (como aconteceu
+# com o README em 19/12, sem nenhuma mudança de conteúdo real).
+* text=auto
+
+# Scripts do Windows: deixados byte a byte como estão (o interpretador .bat pode
+# se confundir com LF). Assim não entram na normalização nem viram diff.
+*.bat -text
+*.cmd -text
+
+# Binários: nunca converter.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.pdf  binary
+*.db   binary
+*.xlsx binary
+*.onnx binary
+*.woff binary
+*.woff2 binary
