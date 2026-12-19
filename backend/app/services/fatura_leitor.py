@@ -203,6 +203,11 @@ def ler_c6_xlsx(conteudo: bytes, senha: str | None = None) -> dict:
     except Exception as e:
         raise FaturaInvalida("Não consegui ler a planilha da fatura do C6.") from e
     ws = wb.worksheets[0]
+    # O XLSX do C6 declara a dimensão errada (<dimension ref="A1"/>). No modo
+    # read_only o openpyxl confia nessa dimensão e lê só a 1ª linha — então o
+    # cabeçalho (linha 2) nunca aparecia. reset_dimensions() força varrer tudo.
+    if hasattr(ws, "reset_dimensions"):
+        ws.reset_dimensions()
 
     # Reconhece o cabeçalho de forma TOLERANTE: cada título vira letras/dígitos
     # (_canon) e casa por conteúdo, então espaço a mais, acento ou caixa não quebram.
