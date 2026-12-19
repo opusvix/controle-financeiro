@@ -1,6 +1,8 @@
 """Leitura da fatura do C6 em XLSX (a planilha vem protegida por senha)."""
+import io
 from pathlib import Path
 
+import openpyxl
 import pytest
 
 from app.services import fatura_leitor as F
@@ -25,6 +27,26 @@ def test_le_fatura_c6_xlsx_sem_senha():
     assert d["linhas"][1]["parcela"] is None
     estorno = next(l for l in d["linhas"] if l["descricao"] == "ESTORNO AJUSTE")
     assert estorno["valor_centavos"] == -1230
+
+
+def test_reconhece_cabecalho_baguncado():
+    # O arquivo cru do C6 difere do reexportado: espaço duplo, NBSP, CAIXA, acento.
+    # O leitor deve achar as colunas mesmo assim (e não confundir Valor R$ com US$).
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Nome: FULANO   Cartao C6 Platinum"])
+    ws.append([" DATA  DE\u00a0COMPRA ", "NOME NO CARTAO", "Final do  Cartao", "Categoria",
+               "DESCRICAO", "Parcela", "Valor (em US$)", "Cotacao (em R$)", "VALOR  (EM  R$)"])
+    ws.append(["05/06/2026", "FULANO", "1118", "Auto", "PNEUS", "6/6", 0, 0, 367.66])
+    ws.append(["10/06/2026", "FULANO", "1118", "Mercado", "PAGAMENTO FATURA", "Unica", 0, 0, -500.00])
+    buf = io.BytesIO()
+    wb.save(buf)
+
+    d = F.ler("fatura.xlsx", buf.getvalue())
+    assert len(d["linhas"]) == 1 and len(d["pagamentos"]) == 1
+    assert d["total_compras"] == 36766          # pegou o Valor (em R$), não o US$ (que era 0)
+    assert d["linhas"][0]["parcela"] == 6 and d["linhas"][0]["total_parcelas"] == 6
+    assert d["pagamentos"][0]["valor_centavos"] == -50000
 
 
 def test_xlsx_protegido_sem_senha_pede_senha():

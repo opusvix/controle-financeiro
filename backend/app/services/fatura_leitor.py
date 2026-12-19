@@ -34,6 +34,20 @@ def _sem_acento(s: str) -> str:
     return "".join(c for c in base if not unicodedata.combining(c)).strip().casefold()
 
 
+_CANON_RE = re.compile(r"[^a-z0-9$]")
+
+
+def _canon(s) -> str:
+    """Reduz um título de coluna a letras/dígitos: 'Valor (em R$)' -> 'valoremr$'.
+
+    Serve p/ reconhecer o cabeçalho da fatura do C6 ignorando acento, caixa,
+    espaços a mais e parênteses — o arquivo cru do banco difere do reexportado.
+    """
+    if s is None:
+        return ""
+    return _CANON_RE.sub("", _sem_acento(str(s)))
+
+
 def _centavos(txt: str) -> int | None:
     """Aceita '367.66', '-2010.66' e também '1.234,56' (formato brasileiro)."""
     t = (txt or "").strip().replace("R$", "").replace(" ", "")
@@ -190,36 +204,56 @@ def ler_c6_xlsx(conteudo: bytes, senha: str | None = None) -> dict:
         raise FaturaInvalida("Não consegui ler a planilha da fatura do C6.") from e
     ws = wb.worksheets[0]
 
-    obrig = ["data de compra", "descricao", "valor (em r$)"]
-    campos: dict[str, int] = {}
+    # Reconhece o cabeçalho de forma TOLERANTE: cada título vira letras/dígitos
+    # (_canon) e casa por conteúdo, então espaço a mais, acento ou caixa não quebram.
+    col: dict[str, int | None] = {}
     linhas: list[dict] = []
     pagamentos: list[dict] = []
+
+    def _primeira(canons, pred):
+        for i, c in enumerate(canons):
+            if c and pred(c):
+                return i
+        return None
+
     for row in ws.iter_rows(values_only=True):
         celulas = list(row)
-        if not campos:
-            # acha o cabeçalho: a linha que tem as colunas conhecidas (pula o título).
-            nomes = {_sem_acento(str(c)): i for i, c in enumerate(celulas) if c not in (None, "")}
-            if all(c in nomes for c in obrig):
-                campos = nomes
+        if not col:
+            canons = [_canon(c) for c in celulas]
+            i_data = _primeira(canons, lambda c: "data" in c and "compra" in c)
+            i_descr = _primeira(canons, lambda c: "descric" in c)
+            # "Valor (em R$)" é o valor em reais: evita "Valor (em US$)" (tem "us").
+            i_valor = _primeira(canons, lambda c: "valor" in c and "us" not in c)
+            if i_data is not None and i_descr is not None and i_valor is not None:
+                col = {
+                    "data": i_data,
+                    "descricao": i_descr,
+                    "valor": i_valor,
+                    "parcela": _primeira(canons, lambda c: "parcela" in c),
+                    "final": _primeira(canons, lambda c: "final" in c),
+                    "categoria": _primeira(canons, lambda c: "categoria" in c),
+                }
             continue
 
-        def cel(nome: str):
-            i = campos.get(_sem_acento(nome))
+        def cel(chave: str):
+            i = col.get(chave)
             return celulas[i] if i is not None and i < len(celulas) else None
 
-        data = _data_iso(cel("Data de Compra"))
-        centavos = _valor_centavos(cel("Valor (em R$)"))
+        data = _data_iso(cel("data"))
+        centavos = _valor_centavos(cel("valor"))
         if data is None or centavos is None:
             continue
-        def txt(nome: str) -> str:
-            v = cel(nome)
+
+        def txt(chave: str) -> str:
+            v = cel(chave)
             return "" if v is None else str(v).strip()
-        _acrescentar(linhas, pagamentos, data=data, descricao=txt("Descrição"),
-                     centavos=centavos, parcela_txt=txt("Parcela"),
-                     final=txt("Final do Cartão"), categoria=txt("Categoria"))
-    if not campos:
+
+        _acrescentar(linhas, pagamentos, data=data, descricao=txt("descricao"),
+                     centavos=centavos, parcela_txt=txt("parcela"),
+                     final=txt("final"), categoria=txt("categoria"))
+    if not col:
         raise FaturaInvalida("Não reconheci as colunas da fatura do C6 no XLSX. Esperava "
-                             "'Data de compra', 'Descrição' e 'Valor (em R$)'.")
+                             "colunas como 'Data de compra', 'Descrição' e 'Valor (em R$)'.")
     if not linhas and not pagamentos:
         raise FaturaInvalida("Reconheci a fatura do C6, mas nenhuma linha tinha data e valor válidos.")
     return _resultado(linhas, pagamentos)
