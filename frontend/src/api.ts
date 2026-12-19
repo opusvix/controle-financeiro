@@ -325,16 +325,18 @@ export const api = {
                                renomear?: { id: number; descricao: string }[] }) =>
     chamar<{ conferidos: number; criados: number; renomeados: number }>(
       "/api/conciliacao/aplicar", enviar("POST", body)),
-  analisarConciliacaoFatura: (arquivo: File, cartao_id: number, competencia: string) => {
+  analisarConciliacaoFatura: (arquivo: File, cartao_id: number, competencia: string, senha?: string) => {
     const f = new FormData();
     f.append("arquivo", arquivo);
     f.append("cartao_id", String(cartao_id));
     f.append("competencia", competencia);
+    if (senha) f.append("senha", senha);   // só o XLSX do C6 (protegido) precisa; nunca é gravada
     return chamar<ConciliacaoFatura>("/api/conciliacao/fatura/analisar", { method: "POST", body: f });
   },
-  analisarConciliacaoFaturaPasta: (pasta: string, arquivo: string, cartao_id: number, competencia: string) =>
+  analisarConciliacaoFaturaPasta: (pasta: string, arquivo: string, cartao_id: number,
+                                   competencia: string, senha?: string) =>
     chamar<ConciliacaoFatura>("/api/conciliacao/fatura/analisar-pasta",
-      enviar("POST", { pasta, arquivo, cartao_id, competencia })),
+      enviar("POST", { pasta, arquivo, cartao_id, competencia, senha: senha || undefined })),
   aplicarConciliacaoFatura: (body: { cartao_id: number; competencia: string; conferir_ids: number[];
                                      criar: CriarDoExtrato[];
                                      ajustar?: { id: number; valor_centavos: number }[];

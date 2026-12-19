@@ -18,6 +18,7 @@ export default function ConciliacaoFatura({ categorias, aoCriarCategoria }: {
   const [cartaoId, setCartaoId] = useState("");
   const [competencia, setCompetencia] = useState(mesAtual());
   const [arquivo, setArquivo] = useState<File | null>(null);
+  const [senha, setSenha] = useState("");   // só o XLSX do C6 (protegido) usa; nunca é gravada
   const [res, setRes] = useState<Resultado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -40,7 +41,7 @@ export default function ConciliacaoFatura({ categorias, aoCriarCategoria }: {
     if (!cartao || !comp || !file) return;
     setCarregando(true); setErro(null); setFeito(null);
     try {
-      mostrarResultado(await api.analisarConciliacaoFatura(file, Number(cartao), comp));
+      mostrarResultado(await api.analisarConciliacaoFatura(file, Number(cartao), comp, senha));
     } catch (e) { setErro((e as Error).message); setRes(null); }
     finally { setCarregando(false); }
   }
@@ -50,7 +51,7 @@ export default function ConciliacaoFatura({ categorias, aoCriarCategoria }: {
     if (!cartaoId || !competencia) { setErro("Escolha o cartão e a competência primeiro."); return; }
     setArquivo(null); setCarregando(true); setErro(null); setFeito(null);
     try {
-      mostrarResultado(await api.analisarConciliacaoFaturaPasta(pasta, nome, Number(cartaoId), competencia));
+      mostrarResultado(await api.analisarConciliacaoFaturaPasta(pasta, nome, Number(cartaoId), competencia, senha));
     } catch (e) { setErro((e as Error).message); setRes(null); }
     finally { setCarregando(false); }
   }
@@ -104,23 +105,32 @@ export default function ConciliacaoFatura({ categorias, aoCriarCategoria }: {
         <label>Competência (mês de vencimento)
           <SeletorMes mes={competencia} aoMudar={(m) => { setCompetencia(m); setRes(null); }} />
         </label>
-        <label>Arquivo da fatura (CSV do C6 ou PDF do BB / Mercado Pago)
-          <input type="file" accept=".csv,text/csv,.pdf,application/pdf" disabled={!cartaoId}
+        <label>Arquivo da fatura (XLSX ou CSV do C6, ou PDF do BB / Mercado Pago)
+          <input type="file" accept=".xlsx,.csv,text/csv,.pdf,application/pdf" disabled={!cartaoId}
             onChange={(e) => escolherArquivo(e.target.files?.[0] ?? null)} />
+        </label>
+        <label>🔒 Senha <small>(só para a fatura .xlsx do C6, que vem protegida — costuma ser o CPF, só números)</small>
+          <div className="linha-senha">
+            <input type="password" autoComplete="off" placeholder="opcional" value={senha}
+              onChange={(e) => setSenha(e.target.value)} />
+            {arquivo && <button type="button" disabled={carregando} onClick={() => analisar()}>Reler fatura</button>}
+          </div>
         </label>
         {carregando && <span className="dica">Lendo a fatura…</span>}
       </div>
 
-      <SeletorPasta chave="conciliacao-fatura-pasta" extensoes={[".csv", ".pdf"]}
+      <SeletorPasta chave="conciliacao-fatura-pasta" extensoes={[".xlsx", ".csv", ".pdf"]}
         rotulo="📁 Ou leia de uma pasta" disabled={!cartaoId} ocupado={carregando}
         aoEscolher={analisarDaPasta} />
 
       <p className="dica">
-        Suba a fatura: <b>CSV</b> do C6 (Faturas → Exportar) ou <b>PDF</b> do Banco do Brasil ou do
-        Mercado Pago (como você baixa do app/internet banking). O app casa cada linha
-        pelo <b>valor</b> dentro da competência escolhida — a data da compra e a parcela servem só de
-        desempate. A linha de pagamento da fatura fica de fora (ela é o "Pagamento de fatura" na conta).
-        Nada é gravado até você clicar em "Aplicar".
+        Suba a fatura: <b>XLSX</b> ou <b>CSV</b> do C6 (Faturas → Exportar) ou <b>PDF</b> do Banco do
+        Brasil ou do Mercado Pago (como você baixa do app/internet banking). O XLSX do C6 vem
+        <b> protegido por senha</b> (costuma ser o seu CPF): digite a senha no campo acima — ela é usada
+        só na leitura e <b>não fica salva</b>. O app casa cada linha pelo <b>valor</b> dentro da
+        competência escolhida — a data da compra e a parcela servem só de desempate. A linha de
+        pagamento da fatura fica de fora (ela é o "Pagamento de fatura" na conta). Nada é gravado até
+        você clicar em "Aplicar".
       </p>
 
       {erro && <p className="erro">{erro}</p>}
