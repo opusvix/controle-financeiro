@@ -34,6 +34,32 @@ class CupomInvalido(ValueError):
     """O arquivo não é uma página de NFC-e reconhecível."""
 
 
+# Meios de pagamento da NF-e/NFC-e (tag tPag). "grupo" diz como o app trata:
+#   conta  = saiu de uma conta (dinheiro, Pix, débito, boleto...)
+#   cartao = fatura de cartão de crédito
+#   pontos = NÃO sai da conta: crédito da loja, vale, fidelidade, cashback → redutor
+#   ignorar = sem pagamento (ex.: bonificação)
+MEIOS_PAGAMENTO: dict[str, tuple[str, str]] = {
+    "01": ("Dinheiro", "conta"),
+    "02": ("Cheque", "conta"),
+    "03": ("Cartão de Crédito", "cartao"),
+    "04": ("Cartão de Débito", "conta"),
+    "05": ("Crédito Loja", "pontos"),
+    "10": ("Vale Alimentação", "pontos"),
+    "11": ("Vale Refeição", "pontos"),
+    "12": ("Vale Presente", "pontos"),
+    "13": ("Vale Combustível", "pontos"),
+    "15": ("Boleto Bancário", "conta"),
+    "16": ("Depósito Bancário", "conta"),
+    "17": ("Pix", "conta"),
+    "18": ("Transferência / Carteira Digital", "conta"),
+    "19": ("Fidelidade / Cashback / Crédito Virtual", "pontos"),
+    "20": ("Pix", "conta"),
+    "90": ("Sem pagamento", "ignorar"),
+    "99": ("Outros", "conta"),
+}
+
+
 # --------------------------------------------------------------------------- números
 def _decimal_br(texto: str) -> Decimal:
     t = (texto or "").replace("\xa0", " ").strip()
@@ -164,6 +190,142 @@ def _ratear_desconto(itens: list[dict], desconto: int) -> None:
     max(itens, key=lambda i: i["valor_total_centavos"])["desconto_centavos"] += sobra
 
 
+# --------------------------------------------------------------------------- SEFAZ (PDF)
+def _texto_pdf(conteudo: bytes) -> str:
+    """Extrai o texto de um PDF. PDF de foto/escaneado volta vazio (aí cai no OCR)."""
+    import io
+
+    from pypdf import PdfReader
+    try:
+        leitor = PdfReader(io.BytesIO(conteudo))
+        return "\n".join(p.extract_text() or "" for p in leitor.pages)
+    except Exception:       # noqa: BLE001  (PDF corrompido/criptografado → trata como sem texto)
+        return ""
+
+
+def parece_sefaz_dfe(texto: str) -> bool:
+    """O PDF é a 'Impressão DFe' da SEFAZ (NFC-e em texto), não uma foto escaneada?"""
+    t = texto or ""
+    return "Dados da NF-e" in t and ("Dados dos Produtos" in t or "Formas de Pagamento" in t)
+
+
+_RE_ITEM = re.compile(
+    r"^\s*(\d+)\s+(.+?)\s+(\d+,\d{3,4})\s+(\S+)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s*$")
+_RE_PGTO = re.compile(r"^\s*(\d{1,2})\s*-\s*(.+?)\s+(\d{1,3}(?:\.\d{3})*,\d{2})\s*$")
+
+
+def _valor_apos(linhas: list[str], rotulo: str, inicio: int = 0, fim: int | None = None) -> str:
+    """Layout vertical do PDF: acha a linha == rótulo e devolve a próxima não-vazia."""
+    fim = len(linhas) if fim is None else fim
+    for i in range(inicio, min(fim, len(linhas))):
+        if linhas[i].strip() == rotulo:
+            for j in range(i + 1, min(i + 4, len(linhas))):
+                if linhas[j].strip():
+                    return linhas[j].strip()
+            return ""
+    return ""
+
+
+def _indice(linhas: list[str], *rotulos: str, inicio: int = 0) -> int | None:
+    for i in range(inicio, len(linhas)):
+        if any(linhas[i].strip() == r for r in rotulos):
+            return i
+    return None
+
+
+def ler_sefaz_pdf(conteudo: bytes | str) -> dict:
+    """Lê a NFC-e no PDF 'Impressão DFe' da SEFAZ (texto, sem OCR).
+
+    Ganho sobre a página HTML antiga: este PDF TRAZ a forma de pagamento
+    (seção 'Formas de Pagamento'), que a consulta pública nunca trouxe. Assim o
+    crédito da loja / vale / fidelidade entram sozinhos como redutor (pago_pontos).
+    """
+    texto = conteudo if isinstance(conteudo, str) else _texto_pdf(conteudo)
+    if not parece_sefaz_dfe(texto):
+        raise CupomInvalido("Não reconheci este PDF como uma NFC-e da SEFAZ. "
+                            "Use a opção 'Imprimir em PDF' na consulta da nota.")
+    linhas = texto.splitlines()
+
+    # Onde começam os totais / pagamentos: tudo isso encerra a lista de itens.
+    fim_itens = _indice(linhas, "Valor Total dos Produtos", "Formas de Pagamento") or len(linhas)
+    cab_itens = _indice(linhas, "Valor(R$)", "Dados dos Produtos e Serviços") or 0
+
+    itens: list[dict] = []
+    marcos = [i for i in range(cab_itens, fim_itens) if _RE_ITEM.match(linhas[i])]
+    for seq, idx in enumerate(marcos, start=1):
+        m = _RE_ITEM.match(linhas[idx])
+        bloco_fim = marcos[seq] if seq < len(marcos) else fim_itens
+        descricao = _limpo(m.group(2))
+        unidade = m.group(4).upper()
+        # "PAO DE HOT DOG KG" às vezes repete a unidade no fim do nome; não é erro.
+        codigo = _valor_apos(linhas, "Código do Produto", idx, bloco_fim) or None
+        if codigo and (len(codigo) > 20 or codigo.lower().startswith("código")):
+            codigo = None
+        unit = _valor_apos(linhas, "Valor unitário de comercialização", idx, bloco_fim)
+        total_item = _centavos(m.group(5))
+        qtd = _milesimos(m.group(3)) or 1000
+        itens.append({
+            "seq": seq,
+            "descricao": descricao,
+            "codigo": codigo,
+            "quantidade_milesimos": qtd,
+            "unidade": unidade or "UN",
+            "preco_unitario_centavos": _centavos(unit) if unit else (total_item * 1000 // qtd),
+            "valor_total_centavos": total_item,
+            "desconto_centavos": 0,
+        })
+    if not itens:
+        raise CupomInvalido("Não encontrei os itens no PDF da nota.")
+
+    bruto = sum(i["valor_total_centavos"] for i in itens)
+    desconto = _centavos(_valor_apos(linhas, "Valor Total dos Descontos", fim_itens) or "0")
+    _ratear_desconto(itens, desconto)
+
+    # Forma(s) de pagamento — a grande novidade deste formato.
+    pagamentos: list[dict] = []
+    ini_pg = _indice(linhas, "Formas de Pagamento")
+    if ini_pg is not None:
+        fim_pg = _indice(linhas, "Troco", "Informações Adicionais", inicio=ini_pg) or len(linhas)
+        for i in range(ini_pg, fim_pg):
+            mp = _RE_PGTO.match(linhas[i])
+            if not mp:
+                continue
+            cod = mp.group(1).zfill(2)
+            rot, grupo = MEIOS_PAGAMENTO.get(cod, (_limpo(mp.group(2)), "conta"))
+            pagamentos.append({"codigo": cod, "descricao": rot, "grupo": grupo,
+                               "valor_centavos": _centavos(mp.group(3))})
+
+    # Cabeçalho / emitente.
+    chave = re.search(r"Dados da NF-e:\s*(\d[\d ]{43,})", texto)
+    fim_cab = _indice(linhas, "Emitente", "Dados do Emitente") or 0
+    emi_ini = _indice(linhas, "Dados do Emitente") or 0
+    emi_fim = _indice(linhas, "Dados do Destinatário", inicio=emi_ini) or len(linhas)
+    cnpj = re.search(r"\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}", texto)
+    nome_emit = _valor_apos(linhas, "Nome / Razão Social", emi_ini, emi_fim) \
+        or _valor_apos(linhas, "Nome / Razão Social")
+    municipio = _valor_apos(linhas, "Município", emi_ini, emi_fim)
+    cidade = municipio.split(" - ", 1)[1].strip() if " - " in municipio else (municipio or None)
+    uf = _valor_apos(linhas, "UF", emi_ini, emi_fim)
+    emis = re.search(r"Data de Emiss[ãa]o\s*\n\s*(\d{2})/(\d{2})/(\d{4})\s+(\d{2}:\d{2}:\d{2})", texto)
+    total_nota = _valor_apos(linhas, "Valor Total da NFe") or _valor_apos(linhas, "Valor Total da Nota Fiscal")
+
+    return {
+        "origem": "sefaz",
+        "tipo_documento": "nfce",
+        "chave": re.sub(r"\D", "", chave.group(1))[:44] if chave else None,
+        "emitente": {"nome": _limpo(nome_emit), "cnpj": re.sub(r"\D", "", cnpj.group(0)) if cnpj else None,
+                     "cidade": cidade, "uf": (uf[:2].upper() if uf else None)},
+        "numero": _valor_apos(linhas, "Número", 0, fim_cab) or None,
+        "serie": _valor_apos(linhas, "Série", 0, fim_cab) or None,
+        "emissao": (f"{emis[3]}-{emis[2]}-{emis[1]}T{emis[4]}" if emis else None),
+        "itens": itens,
+        "valor_total_centavos": bruto,
+        "desconto_centavos": desconto,
+        "valor_pagar_centavos": _centavos(total_nota) if total_nota else bruto - desconto,
+        "pagamentos": pagamentos,
+    }
+
+
 def normalizar_json(dados: dict) -> dict:
     """Valida um cupom vindo de .json (pedido lido da foto) e completa campos."""
     if not isinstance(dados, dict) or not dados.get("itens"):
@@ -206,6 +368,12 @@ def ler_arquivo(nome: str, conteudo: bytes) -> dict:
             return normalizar_json(json.loads(conteudo.decode("utf-8")))
         except json.JSONDecodeError as e:
             raise CupomInvalido(f"JSON inválido: {e}") from e
+    if nome.lower().endswith(".pdf"):
+        # PDF da SEFAZ ("Impressão DFe") é texto → leitura limpa, sem OCR, e TRAZ o
+        # pagamento. Se for um PDF de foto/escaneado, não tem texto → cai no OCR.
+        texto = _texto_pdf(conteudo)
+        if parece_sefaz_dfe(texto):
+            return ler_sefaz_pdf(texto)
     from . import cupom_ocr        # importado aqui para não puxar o OCR no uso comum
     if cupom_ocr.suporta(nome):    # foto ou PDF-imagem do cupom (ex.: pedido da Frescor)
         return cupom_ocr.ler(nome, conteudo)
@@ -292,12 +460,36 @@ def sugerir_categorias(con: sqlite3.Connection, cupom: dict) -> None:
                 i["nome_sugerido"] = usual
 
 
+def pagamento_detectado(cupom: dict) -> dict | None:
+    """Resume a forma de pagamento LIDA no cupom (só o PDF novo da SEFAZ traz isso).
+
+    Separa o que saiu da conta/cartão do que é redutor (crédito loja, vale, fidelidade).
+    A tela usa isso para já preencher 'Pago com' (pelo tipo) e o campo 🎁, e para
+    pular a pergunta de confirmação — afinal, aqui o pagamento veio da própria nota.
+    """
+    pags = cupom.get("pagamentos")
+    if not pags:
+        return None
+    pontos = sum(p["valor_centavos"] for p in pags if p["grupo"] == "pontos")
+    reais = [p for p in pags if p["grupo"] in ("conta", "cartao")]
+    tipo = "cartao" if any(p["grupo"] == "cartao" for p in reais) else "conta"
+    descricao = " + ".join(dict.fromkeys(p["descricao"] for p in reais)) or None
+    return {
+        "linhas": pags,
+        "pago_pontos_centavos": pontos,
+        "tipo": tipo,                       # 'conta' ou 'cartao' p/ pré-selecionar "Pago com"
+        "descricao": descricao,             # ex.: "Cartão de Débito"
+        "valor_reais_centavos": sum(p["valor_centavos"] for p in reais),
+    }
+
+
 def preparar(con: sqlite3.Connection, cupom: dict) -> dict:
     """O que a tela de revisão recebe: cupom + conferência + duplicidade + sugestões."""
     sugerir_categorias(con, cupom)
     conf = conferir(cupom)
     return {"cupom": cupom, "conferencia": conf, "ja_lancado": ja_lancado(con, cupom),
             "pagamento_sugerido": pagamento_sugerido(con, cupom),
+            "pagamento_detectado": pagamento_detectado(cupom),
             "despesa_parecida": despesa_parecida(con, cupom, conf["valor_pagar"])}
 
 

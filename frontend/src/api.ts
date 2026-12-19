@@ -210,6 +210,12 @@ export type CupomLido = {
   ja_lancado: { id: number; transacao_id: number | null; data: string | null; so_precos?: number } | null;
   despesa_parecida: { id: number; descricao: string; data: string; valor_centavos: number; onde: string | null } | null;
   pagamento_sugerido: { conta_id: number | null; cartao_id: number | null } | null;
+  // Só o PDF novo da SEFAZ traz a forma de pagamento: a tela já preenche "Pago com" e 🎁.
+  pagamento_detectado: {
+    linhas: { codigo: string; descricao: string; grupo: string; valor_centavos: number }[];
+    pago_pontos_centavos: number; tipo: "conta" | "cartao"; descricao: string | null;
+    valor_reais_centavos: number;
+  } | null;
 };
 export type NotaQR = { chave: string; numero: number; cnpj: string; valida: boolean; url_consulta: string | null };
 
