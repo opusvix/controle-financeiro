@@ -53,6 +53,10 @@ compila as telas e empacota com o PyInstaller). Ao final, o programa fica em
 `dist\ControleFinanceiro.exe`. Esse passo é feito **uma vez por quem publica** — o
 usuário final só recebe o `.exe` pronto.
 
+No `main`, ele começa com um `git pull`. Se o pull falhar **e** houver arquivo
+alterado no PC, o script **para** e lista os arquivos (seguir geraria o `.exe` com o
+código antigo). Se for só falta de internet, avisa e segue com o código que já está no PC.
+
 ### Rodar os testes
 
 ```
