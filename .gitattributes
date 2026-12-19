@@ -4,10 +4,12 @@
 # com o README em 19/12, sem nenhuma mudança de conteúdo real).
 * text=auto
 
-# Scripts do Windows: deixados byte a byte como estão (o interpretador .bat pode
-# se confundir com LF). Assim não entram na normalização nem viram diff.
-*.bat -text
-*.cmd -text
+# Scripts do Windows: SEMPRE em CRLF no disco, em qualquer PC e com qualquer
+# core.autocrlf. O cmd.exe pode errar "goto"/rótulos em .bat salvo só com LF.
+# (Antes era "-text", que congelava o arquivo como chegou: um .bat criado com LF
+# continuava LF no disco.)
+*.bat text eol=crlf
+*.cmd text eol=crlf
 
 # Binários: nunca converter.
 *.png  binary
