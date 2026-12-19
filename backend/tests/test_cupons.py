@@ -222,3 +222,132 @@ def test_avisa_quando_a_despesa_ja_esta_no_app(con):
     r = cupons.preparar(con, cupons.ler_sefaz_html(AMOSTRA.read_bytes()))
     assert r["despesa_parecida"]["descricao"] == "PADARIA IDEAL"
     assert r["despesa_parecida"]["data"] == "2026-10-22"
+
+
+# --------------------------------------------------------------------------- SEFAZ PDF
+PDF_DFE = Path(__file__).parent / "dados" / "sefaz_es_padaria_dfe.pdf"
+
+# Cupom sintético (texto como o pypdf extrai do PDF da SEFAZ) com pagamento COMBINADO:
+# parte no débito, parte em crédito da loja (código 05 = redutor, não sai da conta).
+SEFAZ_PDF_TEXTO = """\
+Dados da NF-e: 11111111111111111111111111111111111111111111
+Modelo
+65
+Série
+2
+Número
+777
+Data de Emissão
+18/12/2026 10:00:00-03:00
+Emitente
+CNPJ
+11.111.111/0001-11
+Dados do Emitente
+Nome / Razão Social
+LOJA TESTE LTDA
+Município
+3205200 - Vila Velha
+UF
+ES
+Dados do Destinatário
+Dados dos Produtos e Serviços
+Num. Descrição Qtd. Unidade
+Comercial
+Valor(R$)
+1 PRODUTO A UN 1,0000 UN 60,00
+Código do Produto
+111
+Valor unitário de comercialização
+60,0000000000
+2 PRODUTO B UN 2,0000 UN 40,00
+Código do Produto
+222
+Valor unitário de comercialização
+20,0000000000
+Valor Total dos Produtos
+100,00
+Valor Total dos Descontos
+0,00
+Valor Total da NFe
+100,00
+Formas de Pagamento
+Meio de Pagamento Descrição do Meio de Pagamento Valor do Pagamento
+4 - Cartão de Débito 90,00
+5 - Crédito Loja 10,00
+Troco
+"""
+
+
+def test_le_nfce_no_pdf_da_sefaz():
+    """O PDF novo 'Impressão DFe' é texto: lê itens, totais e — a novidade — o pagamento."""
+    c = cupons.ler_arquivo("nota.pdf", PDF_DFE.read_bytes())
+    assert c["origem"] == "sefaz" and c["tipo_documento"] == "nfce"
+    assert c["emitente"] == {"nome": "PADARIA IDEAL LTDA", "cnpj": "05932696000108",
+                             "cidade": "Vila Velha", "uf": "ES"}
+    assert c["numero"] == "401509" and c["serie"] == "13"
+    assert c["emissao"] == "2026-12-18T09:18:51"
+    assert c["chave"] == "32261205932696000108650130004015091134015094"
+    assert [i["descricao"] for i in c["itens"]] == [
+        "PAO DE HOT DOG KG", "PAO DE HOT DOG KG", "SALGADO ASSADO UN", "SALGADO FRITO UN"]
+    pao = c["itens"][0]
+    assert (pao["codigo"], pao["quantidade_milesimos"], pao["unidade"],
+            pao["preco_unitario_centavos"], pao["valor_total_centavos"]) == ("6309", 338, "KG", 3890, 1315)
+    assert c["valor_total_centavos"] == 5053 and c["valor_pagar_centavos"] == 5053
+    assert cupons.conferir(c)["confere"]
+    # A forma de pagamento veio na própria nota (a página HTML nunca trazia).
+    assert c["pagamentos"] == [{"codigo": "04", "descricao": "Cartão de Débito",
+                                "grupo": "conta", "valor_centavos": 5053}]
+
+
+def test_pagamento_combinado_separa_credito_loja_como_redutor():
+    c = cupons.ler_sefaz_pdf(SEFAZ_PDF_TEXTO)
+    assert c["chave"] == "11111111111111111111111111111111111111111111"
+    assert c["numero"] == "777" and c["serie"] == "2"
+    assert [i["codigo"] for i in c["itens"]] == ["111", "222"]
+    assert c["valor_pagar_centavos"] == 10000
+    assert c["pagamentos"] == [
+        {"codigo": "04", "descricao": "Cartão de Débito", "grupo": "conta", "valor_centavos": 9000},
+        {"codigo": "05", "descricao": "Crédito Loja", "grupo": "pontos", "valor_centavos": 1000}]
+    det = cupons.pagamento_detectado(c)
+    assert det["pago_pontos_centavos"] == 1000      # crédito da loja = redutor
+    assert det["tipo"] == "conta" and det["descricao"] == "Cartão de Débito"
+    assert det["valor_reais_centavos"] == 9000
+
+
+def test_pagamento_credito_sugere_cartao():
+    texto = SEFAZ_PDF_TEXTO.replace("4 - Cartão de Débito 90,00\n5 - Crédito Loja 10,00",
+                                    "3 - Cartão de Crédito 100,00")
+    c = cupons.ler_sefaz_pdf(texto)
+    det = cupons.pagamento_detectado(c)
+    assert det["tipo"] == "cartao" and det["pago_pontos_centavos"] == 0
+
+
+def test_preparar_do_pdf_expoe_pagamento_detectado(con):
+    c = cupons.ler_arquivo("nota.pdf", PDF_DFE.read_bytes())
+    r = cupons.preparar(con, c)
+    assert r["pagamento_detectado"]["descricao"] == "Cartão de Débito"
+    assert r["pagamento_detectado"]["pago_pontos_centavos"] == 0
+    # Cupom sem pagamento (HTML antigo) não tem o campo preenchido.
+    assert cupons.preparar(con, cupons.ler_sefaz_html(AMOSTRA.read_bytes()))["pagamento_detectado"] is None
+
+
+def test_pdf_de_foto_sem_texto_nao_e_sefaz():
+    """PDF escaneado (sem texto) não bate os marcadores → cai no OCR, não no leitor SEFAZ."""
+    assert cupons.parece_sefaz_dfe("") is False
+    assert cupons.parece_sefaz_dfe("qualquer coisa") is False
+    assert cupons.parece_sefaz_dfe(SEFAZ_PDF_TEXTO) is True
+    with pytest.raises(cupons.CupomInvalido, match="SEFAZ"):
+        cupons.ler_sefaz_pdf("texto que não é uma nota")
+
+
+def test_lanca_cupom_do_pdf_com_credito_da_loja(con):
+    """Fluxo real: PDF traz débito + crédito loja; lança só o que saiu da conta."""
+    conta = con.execute("SELECT id FROM conta WHERE nome = 'Carteira'").fetchone()[0]
+    cat = con.execute("SELECT id FROM categoria LIMIT 1").fetchone()[0]
+    c = cupons.ler_sefaz_pdf(SEFAZ_PDF_TEXTO)
+    det = cupons.pagamento_detectado(c)
+    r = cupons.lancar(con, c, conta_id=conta, categorias={1: cat, 2: cat},
+                      pago_pontos_centavos=det["pago_pontos_centavos"])
+    assert r["valor_documento_centavos"] == 10000      # nota cheia
+    assert r["valor_centavos"] == 9000                 # o que saiu da conta (= parte no débito)
+    assert r["pago_pontos_centavos"] == 1000

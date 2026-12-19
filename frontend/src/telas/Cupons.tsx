@@ -23,6 +23,7 @@ export default function Cupons() {
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const [confirmarPontos, setConfirmarPontos] = useState(false);   // pergunta antes de lançar sem crédito/pontos
+  const [pagamentoDaNota, setPagamentoDaNota] = useState(false);   // o PDF da SEFAZ já trouxe a forma de pagamento
 
   async function enviarFoto(f: File | undefined) {
     if (!f) return;
@@ -40,8 +41,12 @@ export default function Cupons() {
     setData(r.cupom.emissao ? r.cupom.emissao.slice(0, 10) : "");
     setDescricao(r.cupom.emitente.nome);
     setSoPrecos(!!r.despesa_parecida);   // a despesa já está no app: só os preços
-    setPontos("");
     setConfirmarPontos(false);
+    // O PDF novo da SEFAZ traz a forma de pagamento: já preenche 🎁 (crédito/pontos) e dispensa a pergunta.
+    const det = r.pagamento_detectado;
+    setPagamentoDaNota(!!det);
+    setPontos(det && det.pago_pontos_centavos > 0 ? valorEdit(det.pago_pontos_centavos) : "");
+    // "Pago com": a conta/cartão que você mais usa nesta loja (aprendida); dá para trocar.
     const p = r.pagamento_sugerido;
     setPagoCom(p?.cartao_id ? `cartao:${p.cartao_id}` : p?.conta_id ? `conta:${p.conta_id}` : "");
   }
@@ -63,9 +68,10 @@ export default function Cupons() {
   async function lancar() {
     if (!lido) return;
     if (!soPrecos && !pagoCom) return setMsg({ ok: false, texto: "Escolha a conta ou o cartão usado no pagamento." });
-    // A SEFAZ não mostra crédito da loja/pontos; só a pessoa sabe. Como a despesa do cupom não
-    // deixa editar o valor depois, pergunta uma vez quando o campo 🎁 ficou vazio.
-    if (!soPrecos && !pontos.trim() && !confirmarPontos) { setConfirmarPontos(true); return; }
+    // A página HTML da SEFAZ não mostra crédito da loja/pontos; só a pessoa sabe. Como a despesa do
+    // cupom não deixa editar o valor depois, pergunta uma vez quando o campo 🎁 ficou vazio.
+    // Exceção: o PDF novo da SEFAZ já traz a forma de pagamento → não precisa perguntar.
+    if (!soPrecos && !pagamentoDaNota && !pontos.trim() && !confirmarPontos) { setConfirmarPontos(true); return; }
     const [tipo, id] = pagoCom.split(":");
     const pts = !soPrecos ? (paraCentavos(pontos) || 0) : 0;
     setOcupado(true);
@@ -80,7 +86,7 @@ export default function Cupons() {
       setMsg({ ok: true, texto: r.so_precos
         ? `Preços registrados: ${r.itens} itens (${reais(r.valor_centavos)}). Nenhuma despesa foi criada.`
         : `Lançado: ${reais(r.valor_centavos)} em ${r.itens} itens${pts > 0 ? ` (${reais(pts)} pagos em pontos/crédito da loja, fora da conta)` : ""}. Veja em Transações.` });
-      setLido(null); setQr(null); setConfirmarPontos(false);
+      setLido(null); setQr(null); setConfirmarPontos(false); setPagamentoDaNota(false);
     } catch (e) { setMsg({ ok: false, texto: (e as Error).message }); }
     finally { setOcupado(false); }
   }
@@ -124,7 +130,7 @@ export default function Cupons() {
         <div className="cartao-painel">
           <h3>1. Foto do cupom com QR</h3>
           <p className="suave">O app lê o QR e mostra o link da SEFAZ. Abra, resolva o captcha e,
-            com os itens na tela, aperte <b>Ctrl+S</b>.</p>
+            com os itens na tela, salve a nota: <b>Imprimir → Salvar em PDF</b> (ou <b>Ctrl+S</b>) e suba no passo 2.</p>
           <input type="file" accept="image/*" onChange={(e) => enviarFoto(e.target.files?.[0])} />
           {qr?.notas.map((n) => (
             <p key={n.chave}>Nota nº {n.numero} · {n.valida ? "chave válida" : "chave com erro"}{" "}
@@ -132,9 +138,10 @@ export default function Cupons() {
           ))}
         </div>
         <div className="cartao-painel">
-          <h3>2. Página salva (.html) ou pedido lido (.json)</h3>
-          <p className="suave">Escolha o arquivo salvo no passo 1, ou o .json que o Claude gerou de um pedido sem QR.</p>
-          <input type="file" accept=".html,.htm,.json" onChange={(e) => enviarPagina(e.target.files?.[0])} />
+          <h3>2. Nota da SEFAZ: PDF, página (.html) ou pedido (.json)</h3>
+          <p className="suave">Escolha o <b>PDF</b> da nota (opção "Imprimir em PDF" da SEFAZ — já vem com a
+            <b> forma de pagamento</b>), a página salva em .html, ou o .json que o Claude gerou de um pedido sem QR.</p>
+          <input type="file" accept=".pdf,.html,.htm,.json" onChange={(e) => enviarPagina(e.target.files?.[0])} />
         </div>
         <div className="cartao-painel">
           <h3>📷 Cupom sem QR (foto ou PDF)</h3>
@@ -177,7 +184,16 @@ export default function Cupons() {
             )}
           </fieldset>
           {!soPrecos && <div className="form destaque">
-            <label>💳 Pago com <small>(a página da SEFAZ não informa a forma de pagamento)</small>
+            {lido.pagamento_detectado && (
+              <p className="aviso-ok">🧾 Forma de pagamento lida da nota:{" "}
+                {lido.pagamento_detectado.linhas.map((l, n) => (
+                  <span key={l.codigo + n}>{n > 0 && " + "}<b>{l.descricao}</b> {reais(l.valor_centavos)}
+                    {l.grupo === "pontos" && " (crédito/pontos — redutor)"}</span>
+                ))}. Já preenchi abaixo; confira a conta/cartão e ajuste se precisar.</p>
+            )}
+            <label>💳 Pago com <small>{lido.pagamento_detectado
+              ? "(a nota diz o tipo; escolha a conta/cartão de verdade)"
+              : "(a página da SEFAZ não informa a forma de pagamento)"}</small>
               <select value={pagoCom} onChange={(e) => setPagoCom(e.target.value)}>
                 <option value="">Escolha a conta ou o cartão…</option>
                 <optgroup label="Contas (débito, Pix, dinheiro)">
