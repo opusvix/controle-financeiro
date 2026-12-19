@@ -1,5 +1,7 @@
 """Leitura da fatura do C6 em XLSX (a planilha vem protegida por senha)."""
 import io
+import re
+import zipfile
 from pathlib import Path
 
 import openpyxl
@@ -10,6 +12,31 @@ from app.services import fatura_leitor as F
 AMOSTRA = Path(__file__).parent / "dados" / "c6_fatura_amostra.xlsx"
 # Cabeçalho de um contêiner OLE2 (é o que o C6 entrega: xlsx criptografado).
 OLE2 = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 64
+
+
+def _xlsx_com_dimensao_a1(linhas) -> bytes:
+    """Monta um xlsx e força <dimension ref="A1"/> — como o C6 gera de verdade.
+
+    Nesse modo o openpyxl read_only confia na dimensão e lê só a 1ª linha; é o
+    que escondia o cabeçalho da fatura. O leitor tem de varrer tudo mesmo assim.
+    """
+    buf = io.BytesIO()
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for linha in linhas:
+        ws.append(linha)
+    wb.save(buf)
+    buf.seek(0)
+    entrada = zipfile.ZipFile(buf, "r")
+    saida = io.BytesIO()
+    zout = zipfile.ZipFile(saida, "w", zipfile.ZIP_DEFLATED)
+    for nome in entrada.namelist():
+        dados = entrada.read(nome)
+        if nome == "xl/worksheets/sheet1.xml":
+            dados = re.sub(rb'<dimension ref="[^"]*"\s*/>', b'<dimension ref="A1"/>', dados)
+        zout.writestr(nome, dados)
+    zout.close()
+    return saida.getvalue()
 
 
 def test_le_fatura_c6_xlsx_sem_senha():
@@ -47,6 +74,23 @@ def test_reconhece_cabecalho_baguncado():
     assert d["total_compras"] == 36766          # pegou o Valor (em R$), não o US$ (que era 0)
     assert d["linhas"][0]["parcela"] == 6 and d["linhas"][0]["total_parcelas"] == 6
     assert d["pagamentos"][0]["valor_centavos"] == -50000
+
+
+def test_dimensao_a1_do_c6_le_todas_as_linhas():
+    # Regressão do bug real: o C6 declara <dimension ref="A1"/>, o que no modo
+    # read_only fazia o openpyxl ler só a 1ª linha (o cabeçalho sumia). Sem o
+    # reset_dimensions() isto lê 1 linha e quebra em "não reconheci as colunas".
+    blob = _xlsx_com_dimensao_a1([
+        ["Nome: FULANO   Cartao C6 Platinum"],
+        ["Data de compra", "Nome no cartao", "Final do Cartao", "Categoria",
+         "Descricao", "Parcela", "Valor (em US$)", "Cotacao (em R$)", "Valor (em R$)"],
+        ["05/06/2026", "F", "1118", "Auto", "PNEUS", "6/6", 0, 0, 367.66],
+        ["31/10/2026", "F", "1118", "Saude", "FARMA", "2/2", 0, 0, 135.36],
+        ["10/06/2026", "F", "1118", "-", "Pagamento Fatura PIX PDF", "Unica", 0, 0, -500.00],
+    ])
+    d = F.ler("fatura.xlsx", blob)
+    assert len(d["linhas"]) == 2 and len(d["pagamentos"]) == 1
+    assert d["total_compras"] == 50302 and d["total_pagamentos"] == -50000
 
 
 def test_xlsx_protegido_sem_senha_pede_senha():
