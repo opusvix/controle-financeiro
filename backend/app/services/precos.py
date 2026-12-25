@@ -135,7 +135,9 @@ def painel(con: sqlite3.Connection, meses: int = 24) -> dict:
 
     lista = [_resumir_produto(p) for p in produtos.values()]
     lista = [p for p in lista if p["compras"] >= 1]
-    lista.sort(key=lambda p: (-p["compras"], p["nome"]))
+    # Dentro de cada categoria os produtos saem em ordem ALFABÉTICA (pedido do João),
+    # ignorando acento/caixa. Como os grupos abaixo preservam esta ordem, basta ordenar aqui.
+    lista.sort(key=lambda p: _sem_acento(p["nome"]))
 
     # Agrupa os produtos por categoria (a filha, ex.: Frutas), com a mãe para rótulo.
     grupos: dict[str, dict] = {}

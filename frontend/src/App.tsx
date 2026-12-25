@@ -15,6 +15,7 @@ import Cupons from "./telas/Cupons";
 import Dashboard from "./telas/Dashboard";
 import Orcamento from "./telas/Orcamento";
 import Precos from "./telas/Precos";
+import PrecosRelatorio from "./telas/PrecosRelatorio";
 import Relatorios from "./telas/Relatorios";
 import Transacoes from "./telas/Transacoes";
 
@@ -77,6 +78,7 @@ export default function App() {
           <Route path="/transacoes" element={<Transacoes />} />
           <Route path="/cupons" element={<Cupons />} />
           <Route path="/precos" element={<Precos />} />
+          <Route path="/precos/planilha" element={<PrecosRelatorio />} />
           <Route path="/orcamento" element={<Orcamento />} />
           <Route path="/relatorios" element={<Relatorios />} />
           <Route path="/cartoes" element={<Cartoes />} />
