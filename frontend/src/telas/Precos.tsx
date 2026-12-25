@@ -3,6 +3,9 @@ import { Link } from "react-router-dom";
 import { api, type ProdutoPreco } from "../api";
 import { useDados } from "../componentes/useDados";
 import { dataBR, reais } from "../formato";
+import {
+  BarraFiltro, FILTRO_VAZIO, baixarPrecosExcel, filtrarGrupos, type FiltroPrecos,
+} from "./precosFiltro";
 
 const porUnidade = (centavos: number, unidade: string) => `${reais(centavos)}/${unidade}`;
 const pct = (n: number) => `${n > 0 ? "+" : ""}${n.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
@@ -14,13 +17,23 @@ const pct = (n: number) => `${n > 0 ? "+" : ""}${n.toLocaleString("pt-BR", { max
  */
 export default function Precos() {
   const { dados, erro } = useDados(() => api.precos(), []);
+  const [filtro, setFiltro] = useState<FiltroPrecos>(FILTRO_VAZIO);
   if (erro) return <><header className="topo"><h1>Preços</h1></header><p className="erro">{erro}</p></>;
   if (!dados) return <><header className="topo"><h1>Preços</h1></header><p className="suave">Carregando…</p></>;
 
-  const { grupos, resumo: r } = dados;
+  const { grupos: todos, resumo: r } = dados;
+  const grupos = filtrarGrupos(todos, filtro);
   return (
     <>
-      <header className="topo"><h1>Preços</h1></header>
+      <header className="topo">
+        <h1>Preços</h1>
+        {r.produtos > 0 && (
+          <div className="rel-acoes nao-imprimir">
+            <Link className="botao" to="/precos/planilha">⊞ Relatório (planilha)</Link>
+            <button className="botao" onClick={() => baixarPrecosExcel()}>⬇ Excel</button>
+          </div>
+        )}
+      </header>
       <p className="dica" style={{ marginTop: -8, maxWidth: 680 }}>
         Aqui cada produto que você registra nos cupons vira uma série de preço. A comparação é pelo
         <b> preço por unidade</b> (R$/kg, R$/l ou R$/un), que é o único jeito justo de comparar compras
@@ -47,7 +60,13 @@ export default function Precos() {
               <small>subindo × caindo (última compra)</small></div>
           </div>
 
-          {grupos.map((g) => (
+          <BarraFiltro grupos={todos} filtro={filtro} aoMudar={setFiltro} />
+
+          {grupos.length === 0 ? (
+            <div className="cartao-painel espaco">
+              <p className="vazio">Nenhum produto encontrado com esse filtro.</p>
+            </div>
+          ) : grupos.map((g) => (
             <section key={g.categoria} className="cartao-painel espaco">
               <h3>{g.categoria}{g.categoria_mae && g.categoria_mae !== g.categoria && (
                 <small> · {g.categoria_mae}</small>)}</h3>

@@ -304,6 +304,7 @@ export const api = {
   agua: (meses = 12) => chamar<PainelAgua>(`/api/painel/agua?meses=${meses}`),
   plano: () => chamar<PainelPlano>("/api/painel/plano"),
   precos: (meses = 24) => chamar<PainelPrecos>(`/api/painel/precos?meses=${meses}`),
+  urlPrecosXlsx: (meses = 24) => `/api/painel/precos/export.xlsx?meses=${meses}`,
   relatorio: (p: { ini: string; fim: string } | { meses: number }) =>
     chamar<Relatorio>("ini" in p ? `/api/relatorios?ini=${p.ini}&fim=${p.fim}` : `/api/relatorios?meses=${p.meses}`),
   urlRelatorioXlsx: (p: { ini: string; fim: string } | { meses: number }) =>

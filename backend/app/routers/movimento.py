@@ -10,7 +10,8 @@ from pydantic import BaseModel, Field
 
 from ..deps import con
 from ..services import (agua, contas_casa, energia, fatura_cartao, indices, orcamento, painel,
-                        plano, precos, relatorio_export, relatorios, sugestoes, transacoes)
+                        plano, precos, precos_export, relatorio_export, relatorios, sugestoes,
+                        transacoes)
 
 router = APIRouter(prefix="/api", tags=["movimento"])
 COMPETENCIA = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -312,6 +313,16 @@ def atualizar_indices(c=Depends(con)):
 def painel_precos(meses: int = Query(default=24, ge=1, le=60), c=Depends(con)):
     """Comparação de preços: cada produto dos cupons ao longo do tempo e entre lojas, sem marca."""
     return precos.painel(c, meses)
+
+
+@router.get("/painel/precos/export.xlsx")
+def painel_precos_xlsx(meses: int = Query(default=24, ge=1, le=60), c=Depends(con)):
+    """A comparação de preços como planilha Excel (abas Produtos, Preço por loja e Histórico)."""
+    from datetime import date
+    conteudo = precos_export.montar_xlsx(precos.painel(c, meses))
+    nome = f"precos_{date.today().isoformat()}.xlsx"
+    return Response(conteudo, media_type=XLSX,
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"'})
 
 
 

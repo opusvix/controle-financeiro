@@ -101,3 +101,37 @@ def test_unidades_diferentes_nao_se_misturam(con):
     nomes_unid = sorted((prod["nome"], prod["unidade"]) for g in p["grupos"] for prod in g["produtos"])
     # Mesmo texto "OVO BRANCO", unidades distintas -> dois produtos separados.
     assert nomes_unid == [("Ovo Branco", "dz"), ("Ovo Branco", "kg")]
+
+def test_produtos_saem_em_ordem_alfabetica_na_categoria(con):
+    loja = _loja(con, "Frescor")
+    d = _doc(con, loja, "2026-11-01")
+    _item(con, d, "UVA VERDE KG", "KG", 1000, 900, "Frutas")
+    _item(con, d, "ABACAXI UN", "UN", 1000, 500, "Frutas")
+    _item(con, d, "ACAI KG", "KG", 1000, 700, "Frutas")
+    _item(con, d, "MANGA KG", "KG", 1000, 600, "Frutas")
+    # Uva ganha uma 2ª compra: pela ordenação ANTIGA (mais compras primeiro) viria antes.
+    _item(con, _doc(con, loja, "2026-11-10"), "UVA VERDE KG", "KG", 1000, 950, "Frutas")
+
+    frutas = next(g for g in precos.painel(con)["grupos"] if g["categoria"] == "Frutas")
+    nomes = [p["nome"] for p in frutas["produtos"]]
+    assert nomes == sorted(nomes, key=str.lower)      # alfabética
+    assert nomes[0] == "Abacaxi"                       # não "Uva Verde" (que tem mais compras)
+
+
+def test_export_xlsx_tem_tres_abas_e_valores(con):
+    import io
+    from openpyxl import load_workbook
+    from app.services import precos_export
+    loja = _loja(con, "Frescor")
+    perim = _loja(con, "PERIM")
+    _item(con, _doc(con, perim, "2026-10-10"), "LARANJA PERA KG", "KG", 1000, 329, "Frutas")
+    _item(con, _doc(con, loja, "2026-11-03"), "LARANJA PERA KG", "KG", 1000, 349, "Frutas")
+
+    wb = load_workbook(io.BytesIO(precos_export.montar_xlsx(precos.painel(con))))
+    assert wb.sheetnames == ["Produtos", "Preço por loja", "Histórico"]
+    achatado = [v for row in wb["Produtos"].iter_rows(values_only=True) for v in row]
+    assert "Laranja Pera" in achatado and 3.49 in achatado     # preço em reais, como número
+    hist = list(wb["Histórico"].iter_rows(values_only=True))[1:]   # sem o cabeçalho
+    assert len(hist) == 2                                       # duas compras da laranja
+    loja_rows = list(wb["Preço por loja"].iter_rows(values_only=True))[1:]
+    assert any(r[5] == "✓" for r in loja_rows)                  # marca a loja mais barata
