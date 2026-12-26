@@ -44,6 +44,7 @@ class Config:
     pasta_backup: Path
     pasta_backup_drive: Path | None
     anthropic_api_key: str | None
+    modelo_ia: str | None = None
     modo_demo: bool = False
 
     @property
@@ -55,11 +56,16 @@ class Config:
 
 def carregar() -> Config:
     _carregar_env(_PASTA_PADRAO / ".env")
+    pasta_dados = Path(os.environ.get("CF_PASTA_DADOS", str(_PASTA_PADRAO / "data")))
+    # Também aceita o .env NA PASTA DE DADOS: lá ele é estável e não some quando o
+    # João baixa um .exe novo do Drive (o .env ao lado do .exe seria substituído).
+    _carregar_env(pasta_dados / ".env")
     drive = os.environ.get("CF_PASTA_BACKUP_DRIVE", "").strip()
     return Config(
-        pasta_dados=Path(os.environ.get("CF_PASTA_DADOS", _PASTA_PADRAO / "data")),
+        pasta_dados=pasta_dados,
         pasta_backup=Path(os.environ.get("CF_PASTA_BACKUP", _PASTA_PADRAO / "BackUp")),
         pasta_backup_drive=Path(drive) if drive else None,
         anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
+        modelo_ia=(os.environ.get("CF_MODELO_IA") or "").strip() or None,
         modo_demo=_verdadeiro(os.environ.get("CF_MODO_DEMO") or os.environ.get("MODO_DEMO")),
     )

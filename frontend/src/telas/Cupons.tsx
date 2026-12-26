@@ -12,6 +12,8 @@ export default function Cupons() {
   const categorias = useDados(api.categorias);
   const contas = useDados(api.contas);
   const cartoes = useDados(api.cartoes);
+  const saude = useDados(api.saude);
+  const leituraIA = saude.dados?.leitura_ia_configurada ?? false;
   const [qr, setQr] = useState<Awaited<ReturnType<typeof api.lerQR>> | null>(null);
   const [lido, setLido] = useState<CupomLido | null>(null);
   const [cats, setCats] = useState<Record<number, string>>({});
@@ -145,13 +147,16 @@ export default function Cupons() {
         </div>
         <div className="cartao-painel">
           <h3>📷 Cupom sem QR (foto ou PDF)</h3>
-          <p className="suave">Pedido impresso sem QR (ex.: Frescor): mande a foto (.jpg/.png) ou o PDF. O app lê os
-            itens sozinho e você confere/corrige antes de salvar.</p>
+          <p className="suave">Cupom de supermercado ou pedido sem QR: mande a foto (.jpg/.png) ou o PDF. O app lê os
+            itens e você confere/corrige antes de salvar.</p>
           <input type="file" accept="image/*,.pdf" onChange={(e) => enviarPagina(e.target.files?.[0])} />
           <SeletorPasta chave="cupom-foto-pasta" extensoes={[".jpg", ".jpeg", ".png", ".webp", ".bmp", ".pdf"]}
             rotulo="📁 Ou leia de uma pasta" ocupado={ocupado} aoEscolher={lerDaPasta} />
-          <p className="suave"><small>Primeira vez? Rode uma vez <code>scripts\ler_cupom_por_foto.bat</code> para ligar a
-            leitura por foto (grátis e offline).</small></p>
+          {leituraIA
+            ? <p className="suave"><small>🤖 <b>Leitura por IA ligada.</b> A foto é lida pelo modelo (nome e valores),
+              bom para cupom grande. Cada leitura usa a sua chave Anthropic.</small></p>
+            : <p className="suave"><small>Primeira vez? Rode uma vez <code>scripts\ler_cupom_por_foto.bat</code> para ligar a
+              leitura por foto (grátis e offline). Para cupom grande, dá para ligar a leitura por IA no <code>.env</code>.</small></p>}
         </div>
       </section>
 
@@ -172,6 +177,9 @@ export default function Cupons() {
           {c.origem === "foto" && <p className="dica">Li o cupom por foto. Confira os itens abaixo e
             <b> corrija o que o leitor errou</b> (nome, quantidade ou valor) antes de salvar. Se ele criar
             uma linha errada (como o próprio total), use o <b>🗑</b> no fim da linha para descartá-la.</p>}
+          {c.origem === "ia" && <p className="dica">🤖 Li o cupom por IA. Os valores costumam vir certos, mas
+            <b> confira os nomes e os preços</b> antes de salvar; ajuste o que precisar e use o <b>🗑</b> para
+            descartar uma linha. O código de barras ajuda o app a lembrar o nome na próxima compra.</p>}
           <fieldset className="modo-cupom">
             <label className="chave"><input type="radio" checked={!soPrecos} onChange={() => setSoPrecos(false)} />
               <span><b>Lançar como despesa</b> · compra nova, ainda não está no app</span></label>

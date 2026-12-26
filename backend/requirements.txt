@@ -10,3 +10,4 @@ msoffcrypto-tool>=5.4    # decifra o XLSX protegido por senha da fatura do C6 (O
 beautifulsoup4>=4.12
 pypdf>=4.2
 cryptography>=42    # o pypdf precisa dele para abrir PDF com senha AES-256 (EDP Solar)
+anthropic>=0.40    # leitura de cupom por IA (visão) quando ANTHROPIC_API_KEY está no .env

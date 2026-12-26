@@ -6,7 +6,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from ..deps import con
+from ..deps import cfg, con
 from ..services import cupons, pasta_local
 from ..services.transacoes import RegraViolada
 
@@ -14,10 +14,11 @@ router = APIRouter(prefix="/api/cupons", tags=["cupons"])
 
 
 @router.post("/ler")
-async def ler(arquivo: UploadFile, c=Depends(con)):
+async def ler(arquivo: UploadFile, c=Depends(con), config=Depends(cfg)):
     """Não grava nada: devolve o cupom para a tela de revisão."""
     try:
-        cupom = cupons.ler_arquivo(arquivo.filename or "", await arquivo.read())
+        cupom = cupons.ler_arquivo(arquivo.filename or "", await arquivo.read(),
+                                   api_key=config.anthropic_api_key, modelo=config.modelo_ia)
     except cupons.CupomInvalido as e:
         raise HTTPException(422, str(e)) from e
     return {**cupons.preparar(c, cupom), "arquivo": arquivo.filename}
@@ -29,12 +30,13 @@ class PastaIn(BaseModel):
 
 
 @router.post("/ler-da-pasta")
-def ler_da_pasta(dados: PastaIn, c=Depends(con)):
+def ler_da_pasta(dados: PastaIn, c=Depends(con), config=Depends(cfg)):
     """Lê UM cupom (foto/PDF) escolhido de uma pasta do próprio PC. A tela guarda a última pasta."""
     nome, conteudo = pasta_local.ler_arquivo(
         dados.pasta, dados.arquivo, [".jpg", ".jpeg", ".png", ".webp", ".bmp", ".pdf"])
     try:
-        cupom = cupons.ler_arquivo(nome, conteudo)
+        cupom = cupons.ler_arquivo(nome, conteudo,
+                                   api_key=config.anthropic_api_key, modelo=config.modelo_ia)
     except cupons.CupomInvalido as e:
         raise HTTPException(422, str(e)) from e
     return {**cupons.preparar(c, cupom), "arquivo": nome}

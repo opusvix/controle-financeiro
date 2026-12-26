@@ -362,7 +362,8 @@ def normalizar_json(dados: dict) -> dict:
     }
 
 
-def ler_arquivo(nome: str, conteudo: bytes) -> dict:
+def ler_arquivo(nome: str, conteudo: bytes, *,
+                api_key: str | None = None, modelo: str | None = None) -> dict:
     if nome.lower().endswith(".json"):
         try:
             return normalizar_json(json.loads(conteudo.decode("utf-8")))
@@ -370,13 +371,19 @@ def ler_arquivo(nome: str, conteudo: bytes) -> dict:
             raise CupomInvalido(f"JSON inválido: {e}") from e
     if nome.lower().endswith(".pdf"):
         # PDF da SEFAZ ("Impressão DFe") é texto → leitura limpa, sem OCR, e TRAZ o
-        # pagamento. Se for um PDF de foto/escaneado, não tem texto → cai no OCR.
+        # pagamento. Se for um PDF de foto/escaneado, não tem texto → cai na foto.
         texto = _texto_pdf(conteudo)
         if parece_sefaz_dfe(texto):
             return ler_sefaz_pdf(texto)
     from . import cupom_ocr        # importado aqui para não puxar o OCR no uso comum
-    if cupom_ocr.suporta(nome):    # foto ou PDF-imagem do cupom (ex.: pedido da Frescor)
-        return cupom_ocr.ler(nome, conteudo)
+    if cupom_ocr.suporta(nome):    # foto ou PDF-imagem do cupom (supermercado, Frescor...)
+        if api_key:
+            # Chave ligada: leitura por IA (lê nome E números do cupom difícil). Os erros
+            # dela são claros (chave/modelo/rede), então deixamos aparecer em vez de cair
+            # no OCR local, que é justamente o que não dava conta do cupom grande.
+            from . import cupom_ia
+            return cupom_ia.ler(nome, conteudo, api_key, modelo)
+        return cupom_ocr.ler(nome, conteudo)   # sem chave: OCR local, grátis e offline
     return ler_sefaz_html(conteudo)
 
 
