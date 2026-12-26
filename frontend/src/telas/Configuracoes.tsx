@@ -36,9 +36,14 @@ export default function Configuracoes() {
           {msg && <p>{msg}</p>}
         </div>
         <div className="cartao-painel">
-          <h3>Leitura de cupons</h3>
-          <p>{s?.leitura_ia_configurada ? "Chave da IA configurada." :
-            "Chave da IA ainda não configurada. Coloque ANTHROPIC_API_KEY no arquivo .env do projeto."}</p>
+          <h3>Leitura de cupons por IA</h3>
+          {s?.leitura_ia_configurada
+            ? <p>🤖 <b>Leitura por IA ligada.</b> Cupons de supermercado (foto ou PDF) são lidos pelo modelo.
+              Cada leitura usa a sua chave Anthropic.</p>
+            : <p>Para ler cupons grandes de supermercado pela IA, crie um arquivo chamado <code>.env</code>
+              na pasta de dados do app (a mesma onde fica o banco e os backups) com a linha
+              da chave da Anthropic, e reabra o app. Sem a chave, a leitura por foto continua
+              gratuita (OCR local).</p>}
           <h3 className="espaco">Preferências</h3>
           <p className="vazio">Idioma: português (Brasil) · Moeda: real (R$) · Tema: escuro</p>
         </div>

@@ -35,6 +35,17 @@ for pacote in ("rapidocr_onnxruntime", "onnxruntime"):
         binaries += b
         hiddenimports += h
 
+# Leitura de cupom por IA (biblioteca oficial da Anthropic). Ela usa httpx, que por sua
+# vez precisa do certifi (o pacote com os certificados do HTTPS): sem empacotar o
+# cacert.pem a chamada HTTPS quebra no .exe. O jiter é um parser JSON compilado que
+# escapa à análise estática. collect_all traz os dados/binários de cada um.
+for pacote in ("anthropic", "httpx", "httpcore", "certifi", "jiter", "distro"):
+    if importlib.util.find_spec(pacote) is not None:
+        d, b, h = collect_all(pacote)
+        datas += d
+        binaries += b
+        hiddenimports += h
+
 a = Analysis(
     ["backend/run_desktop.py"],
     pathex=["backend"],

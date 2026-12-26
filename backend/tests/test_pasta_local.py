@@ -74,7 +74,7 @@ def test_endpoint_cupom_ler_da_pasta(cliente, tmp_path, monkeypatch):
     (tmp_path / "cupom.png").write_bytes(b"\x89PNG finge-foto")
     visto = {}
 
-    def fake_ler(nome, conteudo):
+    def fake_ler(nome, conteudo, **kwargs):
         visto["nome"], visto["bytes"] = nome, conteudo
         return {"itens": [], "valor_pagar_centavos": 0}
 
