@@ -67,23 +67,44 @@ def ler_ofx(conteudo: bytes) -> list[dict]:
     return linhas
 
 
-def ler_extratos(arquivos: list[tuple[str, bytes]]) -> list[dict]:
-    """Lê vários extratos (.ofx ou .pdf), junta as linhas e remove duplicatas por fitid.
+def _periodo_ofx(conteudo: bytes) -> tuple[str, str] | None:
+    """Período do extrato OFX, de <DTSTART>/<DTEND>, em ISO. None se não houver os dois."""
+    texto = conteudo.decode("latin-1", errors="replace")
+    ini = re.search(r"<DTSTART>\s*(\d{8})", texto, re.I)
+    fim = re.search(r"<DTEND>\s*(\d{8})", texto, re.I)
+    if not ini or not fim:
+        return None
+    try:
+        a, b = ini.group(1), fim.group(1)
+        return (f"{a[:4]}-{a[4:6]}-{a[6:8]}", f"{b[:4]}-{b[4:6]}-{b[6:8]}")
+    except (ValueError, IndexError):
+        return None
+
+
+def ler_extratos(arquivos: list[tuple[str, bytes]]) -> tuple[list[dict], tuple[str, str] | None]:
+    """Lê vários extratos (.ofx ou .pdf), junta as linhas e devolve também o período.
 
     A conciliação trata OFX e PDF do mesmo jeito: cada arquivo vira a mesma lista de
     linhas {fitid, data, valor_centavos, descricao}. Períodos sobrepostos (o mesmo
-    lançamento em dois arquivos) não duplicam, porque o fitid se repete.
+    lançamento em dois arquivos) não duplicam, porque o fitid se repete. O período (o menor
+    início e o maior fim entre os arquivos que o declaram) delimita o balde "Só no app".
     """
     linhas: list[dict] = []
     vistos: set[str] = set()
+    inis: list[str] = []
+    fins: list[str] = []
     for nome, conteudo in arquivos:
         if Path(nome).suffix.lower() == ".pdf":
             try:
-                parciais = extrato_pdf.ler(conteudo)
+                parciais, per = extrato_pdf.ler_com_periodo(conteudo)
             except extrato_pdf.ExtratoInvalido as e:
                 raise OFXInvalido(str(e)) from e
         else:
             parciais = ler_ofx(conteudo)
+            per = _periodo_ofx(conteudo)
+        if per:
+            inis.append(per[0])
+            fins.append(per[1])
         for linha in parciais:
             if linha["fitid"] in vistos:
                 continue
@@ -91,7 +112,8 @@ def ler_extratos(arquivos: list[tuple[str, bytes]]) -> list[dict]:
             linhas.append(linha)
     if not linhas:
         raise OFXInvalido("Nenhum lançamento com data e valor foi encontrado nos arquivos.")
-    return linhas
+    periodo = (min(inis), max(fins)) if inis and fins else None
+    return linhas, periodo
 
 
 def _dias(a: str, b: str) -> int:
@@ -99,12 +121,24 @@ def _dias(a: str, b: str) -> int:
 
 
 def conciliar(con: sqlite3.Connection, conta_id: int, linhas: list[dict],
-              tolerancia_dias: int = 3) -> dict:
-    """Cruza as linhas do extrato com os lançamentos da conta no período do extrato."""
+              tolerancia_dias: int = 3, periodo: tuple[str, str] | None = None) -> dict:
+    """Cruza as linhas do extrato com os lançamentos da conta no período do extrato.
+
+    periodo: (data_inicial, data_final) ISO declarado pelo extrato (ex.: o Itaú imprime
+    "Período de visualização"). É ELE que delimita o balde "Só no app": fora da janela do
+    extrato não dá para saber se o lançamento bateu, então não pode virar falso "só no app".
+    Sem periodo, usa-se o intervalo das próprias datas do extrato. A tolerância só folga o
+    CASAMENTO (um lançamento pode aparecer uns dias deslocado), não o recorte do período.
+    """
     if not linhas:
         raise OFXInvalido("Extrato sem linhas para conciliar.")
     datas = [l["data"] for l in linhas]
-    ini, fim = min(datas), max(datas)
+    tx_ini, tx_fim = min(datas), max(datas)
+    rep_ini, rep_fim = periodo if periodo else (tx_ini, tx_fim)
+    # Candidatos a casar: a janela do período (ou das datas do extrato) + tolerância, de modo
+    # a alcançar um lançamento do app uns dias fora da borda. O recorte do "só no app", abaixo,
+    # continua restrito ao período — a folga é só para casar, não para acusar.
+    cand_ini, cand_fim = min(rep_ini, tx_ini), max(rep_fim, tx_fim)
     marcas = ", ".join("?" for _ in _TIPOS_CONTA)
     rows = con.execute(f"""
         SELECT t.id, t.descricao, t.data, t.conferido, t.tipo, ({EFEITO_SQL}) AS efeito
@@ -112,8 +146,8 @@ def conciliar(con: sqlite3.Connection, conta_id: int, linhas: list[dict],
         WHERE t.conta_id = ? AND t.tipo IN ({marcas})
           AND date(t.data) BETWEEN date(?, ?) AND date(?, ?)
         ORDER BY t.data, t.id
-    """, (conta_id, *_TIPOS_CONTA, ini, f"-{tolerancia_dias} days",
-          fim, f"+{tolerancia_dias} days")).fetchall()
+    """, (conta_id, *_TIPOS_CONTA, cand_ini, f"-{tolerancia_dias} days",
+          cand_fim, f"+{tolerancia_dias} days")).fetchall()
     app = [dict(r) for r in rows]
     usados: set[int] = set()
 
@@ -160,9 +194,12 @@ def conciliar(con: sqlite3.Connection, conta_id: int, linhas: list[dict],
     _sugerir_categorias(con, so_banco_src)
     so_banco = [{**_ofx_pub(ln), "categoria_sugerida": ln.get("categoria_sugerida")}
                 for ln in so_banco_src]
-    so_app = [_app_pub(a) for a in app if a["id"] not in usados]
+    # "Só no app" só dentro do período do extrato: um lançamento fora da janela não tem como
+    # ser cobrado por este extrato, então não é falso-positivo.
+    so_app = [_app_pub(a) for a in app
+              if a["id"] not in usados and rep_ini <= a["data"][:10] <= rep_fim]
 
-    return {"conta_id": conta_id, "ini": ini, "fim": fim, "tolerancia_dias": tolerancia_dias,
+    return {"conta_id": conta_id, "ini": rep_ini, "fim": rep_fim, "tolerancia_dias": tolerancia_dias,
             "casados": casados, "divergencias": divergencias,
             "so_banco": so_banco, "so_app": so_app,
             "resumo": {"linhas_extrato": len(linhas), "casados": len(casados),

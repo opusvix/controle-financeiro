@@ -34,6 +34,9 @@ _FIM_VALOR = re.compile(r"^(.*?)\s*(-?\d{1,3}(?:\.\d{3})*,\d{2})$")
 _SO_VALOR = re.compile(r"^-?\d{1,3}(?:\.\d{3})*,\d{2}$")
 # A partir destas seções não há mais lançamentos.
 _PARAR = ("Posição consolidada", "Limites", "Aviso")
+# "Período de visualização: 01/12/2026 até 27/12/2026" — delimita o extrato.
+_PERIODO = re.compile(
+    r"Per[íi]odo[^:]*:\s*(\d{2})/(\d{2})/(\d{4})\s*at[ée]\s*(\d{2})/(\d{2})/(\d{4})", re.I)
 
 
 def _centavos(valor: str) -> int:
@@ -98,8 +101,17 @@ def ler_texto(texto: str) -> list[dict]:
     return linhas
 
 
-def ler(conteudo: bytes) -> list[dict]:
-    """Lê os lançamentos de um extrato de conta em PDF (Itaú). Levanta ExtratoInvalido."""
+def periodo_texto(texto: str) -> tuple[str, str] | None:
+    """Período declarado no extrato ('Período de visualização: … até …'), em ISO. None se ausente."""
+    m = _PERIODO.search(texto)
+    if not m:
+        return None
+    d1, m1, a1, d2, m2, a2 = m.groups()
+    return (_iso(d1, m1, a1), _iso(d2, m2, a2))
+
+
+def ler_com_periodo(conteudo: bytes) -> tuple[list[dict], tuple[str, str] | None]:
+    """Lê os lançamentos e o período de um extrato de conta em PDF (Itaú). Levanta ExtratoInvalido."""
     try:
         leitor = PdfReader(io.BytesIO(conteudo))
         texto = "\n".join(p.extract_text() or "" for p in leitor.pages)
@@ -114,4 +126,9 @@ def ler(conteudo: bytes) -> list[dict]:
         raise ExtratoInvalido(
             "Li o PDF, mas não encontrei lançamentos com data e valor. "
             "Confira se é o extrato da conta corrente (e não um comprovante ou uma fatura).")
-    return linhas
+    return linhas, periodo_texto(texto)
+
+
+def ler(conteudo: bytes) -> list[dict]:
+    """Só os lançamentos de um extrato de conta em PDF (Itaú). Levanta ExtratoInvalido."""
+    return ler_com_periodo(conteudo)[0]
