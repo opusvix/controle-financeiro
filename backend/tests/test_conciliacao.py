@@ -63,6 +63,25 @@ def test_conciliar_quatro_baldes(con):
     assert all("id" in c["app"] for c in r["casados"])
 
 
+def test_so_app_restrito_ao_periodo_do_extrato(con):
+    """Lançamento do app FORA do período do extrato não pode virar falso 'só no app'."""
+    conta = _conta(con)
+    merc = _cat(con, "Mercado")
+    # 26/11 fica ANTES do período 01/12–27/12 (entraria só pela folga da tolerância)
+    tx.criar(con, NovaTransacao(tipo="despesa", descricao="Antes do periodo", valor_centavos=16742,
+                                data=date(2026, 11, 26), conta_id=conta, categoria_id=merc))
+    # 26/12 está DENTRO do período, sem par no banco -> deve aparecer em "só no app"
+    tx.criar(con, NovaTransacao(tipo="despesa", descricao="No periodo", valor_centavos=3917,
+                                data=date(2026, 12, 26), conta_id=conta, categoria_id=merc))
+    linhas = [{"fitid": "x1", "data": "2026-12-10", "valor_centavos": -5000, "descricao": "ALGO"}]
+    r = conciliacao.conciliar(con, conta, linhas, tolerancia_dias=5,
+                              periodo=("2026-12-01", "2026-12-27"))
+    descr = {a["descricao"] for a in r["so_app"]}
+    assert "No periodo" in descr        # dentro do período, sem par -> acusa
+    assert "Antes do periodo" not in descr  # fora do período -> não acusa, mesmo com tolerância 5
+    assert r["ini"] == "2026-12-01" and r["fim"] == "2026-12-27"   # relata o período real
+
+
 def test_sugere_categoria_pela_descricao(con):
     """Uma linha 'só no banco' vem com categoria_sugerida quando já houve um lançamento
     de mesmo tipo e descrição parecida (dígitos/acentos ignorados)."""

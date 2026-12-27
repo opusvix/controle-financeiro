@@ -110,6 +110,11 @@ def test_texto_sem_lancamentos_nao_inventa_linhas():
     assert extrato_pdf.ler_texto("Extrato conta corrente\nPosição consolidada\n") == []
 
 
+def test_le_o_periodo_de_visualizacao():
+    assert extrato_pdf.periodo_texto(TEXTO) == ("2026-02-01", "2026-02-10")
+    assert extrato_pdf.periodo_texto("extrato sem periodo declarado") is None
+
+
 # --- Dispatcher da conciliação: escolhe o leitor pela extensão e deduplica por fitid ---
 
 _OFX = (b"<OFX><BANKTRANSLIST>"
@@ -121,18 +126,20 @@ _OFX = (b"<OFX><BANKTRANSLIST>"
 def test_dispatcher_roteia_pdf_para_o_leitor_de_pdf(monkeypatch):
     chamado = {}
 
-    def fake_ler(conteudo):
+    def fake(conteudo):
         chamado["pdf"] = True
-        return [{"fitid": "pdf|1", "data": "2026-02-10", "valor_centavos": -100, "descricao": "X"}]
+        return ([{"fitid": "pdf|1", "data": "2026-02-10", "valor_centavos": -100, "descricao": "X"}],
+                ("2026-02-01", "2026-02-28"))
 
-    monkeypatch.setattr(extrato_pdf, "ler", fake_ler)
-    linhas = conciliacao.ler_extratos([("extrato.pdf", b"qualquer")])
+    monkeypatch.setattr(extrato_pdf, "ler_com_periodo", fake)
+    linhas, periodo = conciliacao.ler_extratos([("extrato.pdf", b"qualquer")])
     assert chamado.get("pdf") and len(linhas) == 1
+    assert periodo == ("2026-02-01", "2026-02-28")   # período vem do PDF
 
 
 def test_dispatcher_le_ofx_e_remove_duplicatas_entre_arquivos():
     # o MESMO ofx subido duas vezes (períodos sobrepostos) não duplica
-    linhas = conciliacao.ler_extratos([("jan.ofx", _OFX), ("jan-copia.ofx", _OFX)])
+    linhas, _ = conciliacao.ler_extratos([("jan.ofx", _OFX), ("jan-copia.ofx", _OFX)])
     assert len(linhas) == 1
     assert linhas[0]["valor_centavos"] == -5000
 

@@ -25,8 +25,8 @@ async def analisar(arquivos: list[UploadFile] = File(...), conta_id: int = Form(
     """
     try:
         arqs = [(a.filename or "", await a.read()) for a in arquivos]
-        linhas = conciliacao.ler_extratos(arqs)
-        resultado = conciliacao.conciliar(c, conta_id, linhas, tolerancia_dias)
+        linhas, periodo = conciliacao.ler_extratos(arqs)
+        resultado = conciliacao.conciliar(c, conta_id, linhas, tolerancia_dias, periodo)
     except conciliacao.OFXInvalido as e:
         raise HTTPException(422, str(e)) from e
     return {**resultado, "arquivos": [a.filename for a in arquivos]}
@@ -55,8 +55,8 @@ def analisar_pasta(dados: PastaIn, c=Depends(con)):
     if not extratos:
         raise HTTPException(422, f"A pasta não tem nenhum extrato .ofx ou .pdf: {pasta}")
     try:
-        linhas = conciliacao.ler_extratos([(p.name, p.read_bytes()) for p in extratos])
-        resultado = conciliacao.conciliar(c, dados.conta_id, linhas, dados.tolerancia_dias)
+        linhas, periodo = conciliacao.ler_extratos([(p.name, p.read_bytes()) for p in extratos])
+        resultado = conciliacao.conciliar(c, dados.conta_id, linhas, dados.tolerancia_dias, periodo)
     except conciliacao.OFXInvalido as e:
         raise HTTPException(422, str(e)) from e
     return {**resultado, "arquivos": [p.name for p in extratos], "pasta": str(pasta)}
