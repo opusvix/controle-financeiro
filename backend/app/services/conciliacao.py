@@ -16,7 +16,9 @@ import sqlite3
 import unicodedata
 from collections import Counter
 from datetime import date
+from pathlib import Path
 
+from . import extrato_pdf
 from . import transacoes as tx
 from .transacoes import EFEITO_SQL
 
@@ -62,6 +64,33 @@ def ler_ofx(conteudo: bytes) -> list[dict]:
                        "valor_centavos": centavos, "descricao": descricao})
     if not linhas:
         raise OFXInvalido("O arquivo parece OFX, mas nenhuma linha tinha data e valor válidos.")
+    return linhas
+
+
+def ler_extratos(arquivos: list[tuple[str, bytes]]) -> list[dict]:
+    """Lê vários extratos (.ofx ou .pdf), junta as linhas e remove duplicatas por fitid.
+
+    A conciliação trata OFX e PDF do mesmo jeito: cada arquivo vira a mesma lista de
+    linhas {fitid, data, valor_centavos, descricao}. Períodos sobrepostos (o mesmo
+    lançamento em dois arquivos) não duplicam, porque o fitid se repete.
+    """
+    linhas: list[dict] = []
+    vistos: set[str] = set()
+    for nome, conteudo in arquivos:
+        if Path(nome).suffix.lower() == ".pdf":
+            try:
+                parciais = extrato_pdf.ler(conteudo)
+            except extrato_pdf.ExtratoInvalido as e:
+                raise OFXInvalido(str(e)) from e
+        else:
+            parciais = ler_ofx(conteudo)
+        for linha in parciais:
+            if linha["fitid"] in vistos:
+                continue
+            vistos.add(linha["fitid"])
+            linhas.append(linha)
+    if not linhas:
+        raise OFXInvalido("Nenhum lançamento com data e valor foi encontrado nos arquivos.")
     return linhas
 
 
