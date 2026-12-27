@@ -17,14 +17,15 @@ router = APIRouter(prefix="/api/conciliacao", tags=["conciliacao"])
 @router.post("/analisar")
 async def analisar(arquivos: list[UploadFile] = File(...), conta_id: int = Form(...),
                    tolerancia_dias: int = Form(5), c=Depends(con)):
-    """Não grava nada: lê um ou vários OFX (vários meses) e devolve os quatro baldes.
+    """Não grava nada: lê um ou vários extratos (OFX ou PDF) e devolve os quatro baldes.
 
-    Junta os arquivos num texto só — o leitor varre todos os STMTTRN — e remove
-    duplicatas por FITID, caso os períodos se sobreponham.
+    Cada arquivo é lido conforme a extensão (.pdf = extrato em PDF do Itaú; o resto como
+    OFX) e as linhas são juntadas, removendo duplicatas por fitid quando os períodos se
+    sobrepõem.
     """
     try:
-        conteudo = b"\n".join([await a.read() for a in arquivos])
-        linhas = conciliacao.ler_ofx(conteudo)
+        arqs = [(a.filename or "", await a.read()) for a in arquivos]
+        linhas = conciliacao.ler_extratos(arqs)
         resultado = conciliacao.conciliar(c, conta_id, linhas, tolerancia_dias)
     except conciliacao.OFXInvalido as e:
         raise HTTPException(422, str(e)) from e
@@ -39,9 +40,9 @@ class PastaIn(BaseModel):
 
 @router.post("/analisar-pasta")
 def analisar_pasta(dados: PastaIn, c=Depends(con)):
-    """Lê todos os .ofx de uma pasta do próprio computador (o servidor é local), como o
-    `analisar` por upload — mas aqui a pessoa informa o caminho UMA vez e a tela guarda a
-    última pasta usada, para não ter de procurar o extrato toda vez.
+    """Lê todos os extratos (.ofx e .pdf) de uma pasta do próprio computador (o servidor é
+    local), como o `analisar` por upload — mas aqui a pessoa informa o caminho UMA vez e a
+    tela guarda a última pasta usada, para não ter de procurar o extrato toda vez.
     """
     caminho = dados.pasta.strip().strip('"').strip("'")
     if not caminho:
@@ -49,16 +50,16 @@ def analisar_pasta(dados: PastaIn, c=Depends(con)):
     pasta = Path(caminho)
     if not pasta.is_dir():
         raise HTTPException(422, f"Não encontrei a pasta: {caminho}")
-    ofxs = sorted(p for p in pasta.iterdir() if p.is_file() and p.suffix.lower() == ".ofx")
-    if not ofxs:
-        raise HTTPException(422, f"A pasta não tem nenhum extrato .ofx: {pasta}")
+    extratos = sorted(p for p in pasta.iterdir()
+                      if p.is_file() and p.suffix.lower() in (".ofx", ".pdf"))
+    if not extratos:
+        raise HTTPException(422, f"A pasta não tem nenhum extrato .ofx ou .pdf: {pasta}")
     try:
-        conteudo = b"\n".join(p.read_bytes() for p in ofxs)
-        linhas = conciliacao.ler_ofx(conteudo)
+        linhas = conciliacao.ler_extratos([(p.name, p.read_bytes()) for p in extratos])
         resultado = conciliacao.conciliar(c, dados.conta_id, linhas, dados.tolerancia_dias)
     except conciliacao.OFXInvalido as e:
         raise HTTPException(422, str(e)) from e
-    return {**resultado, "arquivos": [p.name for p in ofxs], "pasta": str(pasta)}
+    return {**resultado, "arquivos": [p.name for p in extratos], "pasta": str(pasta)}
 
 
 class CriarLinha(BaseModel):

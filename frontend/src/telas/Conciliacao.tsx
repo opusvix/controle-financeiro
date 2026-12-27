@@ -125,8 +125,9 @@ export default function Conciliacao() {
             {ativas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
           </select>
         </label>
-        <label>Extrato (.ofx) — pode escolher vários meses
-          <input ref={inputArquivo} type="file" multiple accept=".ofx,.OFX,text/*,application/x-ofx"
+        <label>Extrato (.ofx ou PDF) — pode escolher vários meses
+          <input ref={inputArquivo} type="file" multiple
+            accept=".ofx,.OFX,.pdf,.PDF,text/*,application/x-ofx,application/pdf"
             disabled={!contaId}
             onChange={(e) => escolherArquivos(Array.from(e.target.files ?? []))} />
         </label>
@@ -143,7 +144,7 @@ export default function Conciliacao() {
       </div>
 
       <div className="cartao-painel espaco conc-pasta">
-        <label>📁 Ou leia de uma pasta <small>(o app guarda a última e lê todos os .ofx de lá)</small>
+        <label>📁 Ou leia de uma pasta <small>(o app guarda a última e lê todos os .ofx e PDF de lá)</small>
           <input type="text" value={pasta} placeholder="D:\...\Extratos" disabled={!contaId}
             onChange={(e) => setPasta(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") analisarDaPasta(); }} />
@@ -153,8 +154,9 @@ export default function Conciliacao() {
       </div>
 
       <p className="dica">
-        Exporte o extrato da conta em <b>OFX</b> pelo app/internet banking. Se o banco só deixa baixar
-        um mês por vez, selecione <b>vários arquivos de uma vez</b> aqui. O app casa cada linha
+        Exporte o extrato da conta em <b>OFX</b> pelo app/internet banking. Alguns bancos — como o
+        <b> Itaú</b> — só entregam em <b>PDF</b>: pode subir o PDF do extrato aqui mesmo. Se o banco só
+        deixa baixar um mês por vez, selecione <b>vários arquivos de uma vez</b>. O app casa cada linha
         por <b>data (± {res?.tolerancia_dias ?? tolerancia} dias)</b> e <b>valor</b>. Nada é gravado até você clicar em
         "Aplicar".
       </p>
