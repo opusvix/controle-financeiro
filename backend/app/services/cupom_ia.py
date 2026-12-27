@@ -11,8 +11,9 @@ JSON para o mesmo "cupom lido" que a tela de revisão já conhece (igual ao `.js
 pedido em `cupons.normalizar_json`) — então a revisão/edição e o lançamento não mudam.
 Nada é gravado: o João confere e corrige na tela antes de salvar, como sempre.
 
-Chamamos a API REST direto com a biblioteca padrão (urllib), sem dependência nova: o
-pacote só é exercido quando a chave existe, e o `.exe` não engorda por causa disso.
+Usamos a biblioteca OFICIAL da Anthropic (`anthropic`), importada só quando a chave
+existe. Quando a API recusa a chamada, mostramos o MOTIVO que ela devolve (não só o
+código), para não ficar no escuro.
 """
 from __future__ import annotations
 
@@ -105,6 +106,17 @@ def _cliente(api_key: str):
     return anthropic.Anthropic(api_key=api_key)
 
 
+def _motivo_api(e) -> str:
+    """O motivo REAL que a API devolveu (não só o código), para não ficar no escuro."""
+    corpo = getattr(e, "body", None)
+    if isinstance(corpo, dict):
+        err = corpo.get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"]).strip()[:300]
+    msg = getattr(e, "message", None)
+    return (str(msg).strip()[:300] if msg else "")
+
+
 def _chamar(api_key: str, modelo: str, faixas: list[str]) -> str:
     import anthropic
 
@@ -127,7 +139,9 @@ def _chamar(api_key: str, modelo: str, faixas: list[str]) -> str:
         if cod == 429:
             raise CupomInvalido("A leitura por IA atingiu o limite de uso agora há pouco. "
                                 "Espere um instante e tente de novo.") from e
-        raise CupomInvalido(f"A leitura por IA falhou (erro {cod}). Tente de novo.") from e
+        motivo = _motivo_api(e)
+        extra = f" Motivo: {motivo}" if motivo else ""
+        raise CupomInvalido(f"A leitura por IA falhou (erro {cod}).{extra}") from e
     except anthropic.APIConnectionError as e:
         raise CupomInvalido("Não consegui falar com a leitura por IA (sem internet?). "
                             "Verifique a conexão e tente de novo.") from e

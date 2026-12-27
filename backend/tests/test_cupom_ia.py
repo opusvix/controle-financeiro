@@ -142,6 +142,19 @@ def test_sem_internet_vira_mensagem_clara(monkeypatch):
         cupom_ia._chamar("chave-de-teste", "m", ["dados"])
 
 
+def test_erro_400_mostra_o_motivo_real_da_api(monkeypatch):
+    """Num 400, a mensagem traz o MOTIVO que a API devolveu (não só o código)."""
+    import anthropic
+    import httpx
+    resp = httpx.Response(400, request=httpx.Request("POST", "https://api.anthropic.com"))
+    erro = anthropic.BadRequestError(
+        "erro", response=resp,
+        body={"error": {"message": "images: as dimensões excedem o máximo permitido"}})
+    monkeypatch.setattr(cupom_ia, "_cliente", _cliente_que_levanta(erro))
+    with pytest.raises(cupons.CupomInvalido, match="dimensões excedem o máximo"):
+        cupom_ia._chamar("chave", "claude-sonnet-5-6", ["x"])
+
+
 def test_resposta_da_api_e_concatenada(monkeypatch):
     monkeypatch.setattr(cupom_ia, "_cliente", lambda api_key: type("C", (), {
         "messages": type("M", (), {"create": lambda self, **k: _FakeMsg()})()})())
