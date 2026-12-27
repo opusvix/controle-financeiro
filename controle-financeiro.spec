@@ -54,7 +54,9 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=["pytest", "httpx"],
+    # NÃO excluir httpx: a leitura de cupom por IA (anthropic) depende dele. Excluí-lo aqui
+    # cancela o collect_all acima e quebra a chamada HTTPS dentro do .exe.
+    excludes=["pytest"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
