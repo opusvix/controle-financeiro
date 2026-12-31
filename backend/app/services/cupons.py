@@ -441,14 +441,21 @@ def sugerir_categorias(con: sqlite3.Connection, cupom: dict) -> None:
     for i in cupom["itens"]:
         sug = None
         if loja and i.get("codigo"):
+            # Categoria MAIS FREQUENTE desse código nessa loja (voto da maioria), com empate
+            # desfeito pelo mais recente. Antes era só "a última vez" — um lançamento errado
+            # isolado já virava sugestão; por maioria, um tropeço solitário não contamina.
             r = con.execute("""SELECT i.categoria_id FROM item i JOIN documento d ON d.id = i.documento_id
                                WHERE d.estabelecimento_id = ? AND ltrim(i.codigo, '0') = ltrim(?, '0')
                                  AND i.categoria_id IS NOT NULL
-                               ORDER BY i.id DESC LIMIT 1""", (loja["id"], i["codigo"])).fetchone()
+                               GROUP BY i.categoria_id
+                               ORDER BY COUNT(*) DESC, MAX(i.id) DESC LIMIT 1""",
+                            (loja["id"], i["codigo"])).fetchone()
             sug = r[0] if r else None
         if sug is None:
             r = con.execute("""SELECT categoria_id FROM item WHERE upper(descricao_lida) = upper(?)
-                               AND categoria_id IS NOT NULL ORDER BY id DESC LIMIT 1""",
+                               AND categoria_id IS NOT NULL
+                               GROUP BY categoria_id
+                               ORDER BY COUNT(*) DESC, MAX(id) DESC LIMIT 1""",
                             (i["descricao"],)).fetchone()
             sug = r[0] if r else None
         i["categoria_sugerida"] = sug or padrao_loja

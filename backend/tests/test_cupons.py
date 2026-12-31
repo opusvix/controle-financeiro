@@ -89,6 +89,33 @@ def test_sugere_nome_usual_pelo_codigo_da_loja(con):
     assert itens[0]["categoria_sugerida"] == carnes
 
 
+def test_sugestao_usa_a_categoria_mais_frequente_do_codigo(con):
+    """Um lançamento errado isolado não deve virar sugestão: vale a MAIORIA, não o último.
+
+    Caso real: espaguete (cód. 138190) na mesma loja estava 2x em Alimentação e 1x
+    (o mais recente) em Internet e telefone por engano. A sugestão deve ser Alimentação.
+    """
+    cat = lambda n: con.execute("SELECT id FROM categoria WHERE nome = ?", (n,)).fetchone()[0]  # noqa: E731
+    aliment, internet = cat("Alimentação"), cat("Internet e telefone")
+    loja = con.execute("INSERT INTO estabelecimento (cnpj, nome) VALUES ('99999999000199', 'LOJA')").lastrowid
+
+    def grava_item(categoria_id):
+        doc = con.execute("INSERT INTO documento (tipo, arquivo, estabelecimento_id) "
+                          "VALUES ('nfce', 'x', ?)", (loja,)).lastrowid
+        con.execute("""INSERT INTO item (documento_id, seq, codigo, descricao_lida, categoria_id,
+                       quantidade_milesimos, preco_unitario_centavos, valor_total_centavos)
+                       VALUES (?, 1, '138190', 'ESPAGUETE', ?, 1000, 598, 598)""", (doc, categoria_id))
+
+    grava_item(aliment)                 # 1ª compra: certa
+    grava_item(aliment)                 # 2ª compra: certa
+    grava_item(internet)                # 3ª (a mais recente): errada, isolada
+
+    cupom = {"emitente": {"cnpj": "99999999000199"},
+             "itens": [{"seq": 1, "descricao": "ESPAGUETE NOVO", "codigo": "138190"}]}
+    cupons.sugerir_categorias(con, cupom)
+    assert cupom["itens"][0]["categoria_sugerida"] == aliment   # maioria vence o mais recente
+
+
 def test_codigo_com_zeros_a_esquerda_casa_na_sugestao(con):
     """Código lido pela foto ("05595") casa com o da SEFAZ ("5595") na sugestão."""
     conta, padaria, carnes = _ids(con)
