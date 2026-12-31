@@ -121,9 +121,13 @@ export default function Cupons() {
   const c = lido?.cupom;
   // Conferência AO VIVO: recalcula enquanto o João corrige os itens.
   const somaItens = c ? c.itens.reduce((s, i) => s + i.valor_total_centavos - i.desconto_centavos, 0) : 0;
-  const confere = c ? somaItens === c.valor_pagar_centavos : false;
+  // Desconto que vem só no total da nota (não está nos itens): é um abatimento da nota,
+  // não é rateado nos itens — o preço real de cada produto fica intacto (bom p/ a aba Preços).
+  const descItens = c ? c.itens.reduce((s, i) => s + i.desconto_centavos, 0) : 0;
+  const descNota = c ? Math.max(c.desconto_centavos - descItens, 0) : 0;
+  const confere = c ? somaItens - descNota === c.valor_pagar_centavos : false;
   const pontosCent = paraCentavos(pontos) || 0;          // parte paga em pontos de fidelidade
-  const emDinheiro = somaItens - pontosCent;             // o que de fato sai da conta/cartão
+  const emDinheiro = somaItens - descNota - pontosCent;  // o que de fato sai da conta/cartão
   return (
     <>
       <header className="topo"><h1>Cupons</h1></header>
@@ -171,9 +175,14 @@ export default function Cupons() {
             {lido.ja_lancado.data ? ` em ${dataBR(lido.ja_lancado.data)}` : ""}.</p>}
           <p className={confere ? "aviso-ok" : "erro"}>
             {confere
-              ? `✓ Itens conferem com o total: ${reais(c.valor_pagar_centavos)}`
-              : `Atenção: itens somam ${reais(somaItens)}, mas o cupom diz ${reais(c.valor_pagar_centavos)} (diferença de ${reais(Math.abs(somaItens - c.valor_pagar_centavos))}).`}
+              ? (descNota > 0
+                  ? `✓ Itens ${reais(somaItens)} − desconto da nota ${reais(descNota)} = total a pagar ${reais(c.valor_pagar_centavos)}`
+                  : `✓ Itens conferem com o total: ${reais(c.valor_pagar_centavos)}`)
+              : `Atenção: itens ${reais(somaItens)}${descNota > 0 ? ` − desconto da nota ${reais(descNota)}` : ""} dão ${reais(somaItens - descNota)}, mas o cupom diz ${reais(c.valor_pagar_centavos)} (diferença de ${reais(Math.abs(somaItens - descNota - c.valor_pagar_centavos))}).`}
           </p>
+          {descNota > 0 && <p className="dica"><small>O desconto de <b>{reais(descNota)}</b> veio só no total da nota.
+            Não é rateado nos itens — o preço real de cada produto fica intacto (bom para a aba Preços) e o desconto
+            entra como abatimento da nota, igual a pontos/crédito.</small></p>}
           {c.origem === "foto" && <p className="dica">Li o cupom por foto. Confira os itens abaixo e
             <b> corrija o que o leitor errou</b> (nome, quantidade ou valor) antes de salvar. Se ele criar
             uma linha errada (como o próprio total), use o <b>🗑</b> no fim da linha para descartá-la.</p>}
@@ -219,8 +228,8 @@ export default function Cupons() {
               <p className={emDinheiro > 0 ? "dica" : "erro"}>
                 {emDinheiro > 0
                   ? <>Vai sair da conta <b>{reais(emDinheiro)}</b> + <b>{reais(pontosCent)}</b> em pontos/crédito
-                      = {reais(somaItens)}. A despesa lançada será <b>{reais(emDinheiro)}</b> (os pontos/crédito entram como redutor, igual ao cashback).</>
-                  : <>Os pontos/crédito ({reais(pontosCent)}) não podem cobrir o cupom inteiro ({reais(somaItens)}): precisa sobrar algum valor em dinheiro.</>}
+                      = {reais(somaItens - descNota)} a pagar. A despesa lançada será <b>{reais(emDinheiro)}</b> (os pontos/crédito entram como redutor, igual ao cashback).</>
+                  : <>Os pontos/crédito ({reais(pontosCent)}) não podem cobrir o cupom inteiro ({reais(somaItens - descNota)}): precisa sobrar algum valor em dinheiro.</>}
               </p>
             )}
           </div>}
