@@ -22,7 +22,13 @@ export default function SeletorCategoria({
 
   const vistos = new Set<number>();
   const todas = [...categorias, ...extra].filter((c) => !vistos.has(c.id) && vistos.add(c.id));
-  const maes = todas.filter((c) => c.pai_id === null);
+  // Esconde as arquivadas dos NOVOS lançamentos, mas mantém a que já está escolhida
+  // (para não sumir ao editar um lançamento antigo numa categoria arquivada).
+  const selId = Number(valor);
+  const ativa = (c: Categoria) => c.ativa === 1 || c.id === selId;
+  const subVisivel = (c: Categoria) => c.pai_id !== null && ativa(c);
+  const maes = todas.filter((c) => c.pai_id === null
+    && (ativa(c) || todas.some((s) => s.pai_id === c.id && subVisivel(s))));
 
   async function criar() {
     if (!nome.trim() || !tipo) return;
@@ -42,8 +48,8 @@ export default function SeletorCategoria({
       <option value="">{vazio}</option>
       {maes.map((m) => (
         <optgroup key={m.id} label={m.nome}>
-          <option value={m.id}>{m.nome} (geral)</option>
-          {todas.filter((c) => c.pai_id === m.id).map((c) => (
+          {ativa(m) && <option value={m.id}>{m.nome} (geral)</option>}
+          {todas.filter((c) => c.pai_id === m.id && subVisivel(c)).map((c) => (
             <option key={c.id} value={c.id}>{c.nome}</option>))}
         </optgroup>
       ))}

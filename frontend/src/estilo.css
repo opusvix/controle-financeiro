@@ -433,3 +433,23 @@ fieldset.ficha-conta legend { color: var(--suave); padding: 0 6px; font-size: 13
 .linha-senha { display: flex; gap: 8px; align-items: center; }
 .linha-senha input { flex: 1; }
 .linha-senha button { white-space: nowrap; }
+
+/* Drill-down "ver os itens" e edição de categorias */
+.clicavel { cursor: pointer; }
+tr.clicavel:hover { background: var(--realce, #F3843315); }
+.etiqueta { font-size: 11px; color: var(--suave); border: 1px solid var(--borda); border-radius: 999px; padding: 0 6px; margin-left: 6px; }
+.etiqueta.pendente { color: #b45309; border-color: #f59e0b66; }
+button.link-categoria { background: none; border: none; color: var(--laranja-texto); padding: 0; cursor: pointer; font: inherit; text-align: left; }
+button.link-categoria:hover { text-decoration: underline; }
+.drilldown-total { font-size: 15px; margin: 0 0 12px; }
+.drilldown-grupo { margin-bottom: 14px; }
+.drilldown-grupo h3 { font-size: 14px; font-weight: 500; margin: 0 0 4px; display: flex; align-items: center; gap: 6px; }
+.drilldown-grupo h3 .ponto { width: 10px; height: 10px; }
+.drilldown-grupo h3 .suave { margin-left: auto; }
+.drilldown-dica { font-size: 12px; margin-top: 8px; }
+.tabela.compacta td { padding: 4px 8px; font-size: 14px; }
+.cat-no { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cat-no.arquivada { opacity: .55; }
+.cat-acoes { display: inline-flex; gap: 10px; margin-left: 10px; font-size: 12px; }
+.cat-acoes .perigo { color: var(--vermelho, #dc2626); }
+.cat-rename { font: inherit; padding: 2px 6px; }

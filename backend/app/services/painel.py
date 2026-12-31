@@ -73,6 +73,96 @@ def despesas_por_categoria(con: sqlite3.Connection, competencia: str) -> list[di
     return [dict(r) for r in con.execute(sql, {"ini": ini, "fim": fim})]
 
 
+# Mesma base de despesas_por_categoria, mas com uma LINHA por componente (transação
+# sem itens, ou item de cupom) em vez de só a soma. Serve ao "ver os itens" (drill-down):
+# a soma destas linhas bate, ao centavo, com o total da categoria no Dashboard/Relatórios.
+_DETALHE_DESPESAS = """
+            SELECT t.id AS transacao_id, t.data AS data, t.descricao AS descricao,
+                   t.categoria_id AS cat, t.pago AS pago, 'transacao' AS origem,
+                   co.nome AS conta, ca.nome AS cartao,
+                   CASE WHEN t.tipo = 'credito_cartao' THEN -t.valor_centavos
+                        ELSE t.valor_centavos END AS valor
+            FROM transacao t
+            LEFT JOIN conta co ON co.id = t.conta_id
+            LEFT JOIN cartao ca ON ca.id = t.cartao_id
+            WHERE t.tipo IN ('despesa', 'despesa_cartao', 'credito_cartao') AND t.ignorar = 0
+              AND t.data BETWEEN :ini AND :fim
+              AND NOT EXISTS (SELECT 1 FROM item i WHERE i.transacao_id = t.id)
+            UNION ALL
+            SELECT t.id, t.data, i.descricao_lida,
+                   COALESCE(i.categoria_id, t.categoria_id), t.pago, 'item',
+                   co.nome, ca.nome, i.valor_total_centavos - i.desconto_centavos
+            FROM item i JOIN transacao t ON t.id = i.transacao_id
+            LEFT JOIN conta co ON co.id = t.conta_id
+            LEFT JOIN cartao ca ON ca.id = t.cartao_id
+            WHERE t.tipo IN ('despesa', 'despesa_cartao') AND t.ignorar = 0
+              AND t.data BETWEEN :ini AND :fim
+"""
+
+_DETALHE_RECEITAS = """
+            SELECT t.id AS transacao_id, t.data AS data, t.descricao AS descricao,
+                   t.categoria_id AS cat, t.pago AS pago, 'transacao' AS origem,
+                   co.nome AS conta, NULL AS cartao, t.valor_centavos AS valor
+            FROM transacao t
+            LEFT JOIN conta co ON co.id = t.conta_id
+            WHERE t.tipo = 'receita' AND t.ignorar = 0
+              AND t.data BETWEEN :ini AND :fim
+"""
+
+
+def detalhe_categoria(con: sqlite3.Connection, categoria_id: int, tipo: str,
+                      ini: str, fim: str) -> dict:
+    """Linhas que compõem o total de uma categoria no período (drill-down).
+
+    categoria_id pode ser uma categoria-mãe (traz ela e todas as subcategorias),
+    uma subcategoria (traz só ela) ou 0 ('Sem categoria'). O total devolvido é o
+    mesmo número mostrado no Dashboard/Relatórios para aquela categoria.
+    """
+    base = _DETALHE_RECEITAS if tipo == "receita" else _DETALHE_DESPESAS
+    linhas = [dict(r) for r in con.execute(f"WITH base AS ({base}) SELECT * FROM base",
+                                           {"ini": ini, "fim": fim})]
+    cats = {r["id"]: dict(r) for r in con.execute(
+        "SELECT id, nome, pai_id, cor FROM categoria")}
+
+    def pertence(cat: int | None) -> bool:
+        if categoria_id == 0:
+            return cat is None or cat not in cats
+        if cat == categoria_id:
+            return True
+        info = cats.get(cat)
+        return bool(info and info["pai_id"] == categoria_id)
+
+    grupos: dict[int, dict] = {}
+    total = 0
+    for ln in linhas:
+        if not pertence(ln["cat"]):
+            continue
+        total += ln["valor"]
+        info = cats.get(ln["cat"])
+        gid = ln["cat"] if ln["cat"] is not None else 0
+        g = grupos.setdefault(gid, {
+            "categoria_id": gid,
+            "categoria": info["nome"] if info else "Sem categoria",
+            "cor": info["cor"] if info else "#6b7280",
+            "total": 0, "itens": []})
+        g["total"] += ln["valor"]
+        g["itens"].append({
+            "transacao_id": ln["transacao_id"], "data": ln["data"],
+            "descricao": ln["descricao"] or "(sem descrição)", "valor_centavos": ln["valor"],
+            "conta": ln["conta"], "cartao": ln["cartao"], "pago": ln["pago"],
+            "origem": ln["origem"]})
+
+    for g in grupos.values():
+        g["itens"].sort(key=lambda i: (i["data"], i["transacao_id"]), reverse=True)
+    raiz = cats.get(categoria_id)
+    return {
+        "categoria_id": categoria_id, "tipo": tipo, "ini": ini, "fim": fim,
+        "categoria": raiz["nome"] if raiz else ("Sem categoria" if categoria_id == 0 else ""),
+        "total": total,
+        "subcategorias": sorted(grupos.values(), key=lambda g: g["total"], reverse=True),
+    }
+
+
 def fixas_variaveis(con: sqlite3.Connection, competencia: str) -> dict:
     """Despesas do mês divididas em fixas (contas da casa) e variáveis.
 

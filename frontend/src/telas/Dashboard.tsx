@@ -7,6 +7,7 @@ import PainelAgua from "../componentes/PainelAgua";
 import PainelEnergia from "../componentes/PainelEnergia";
 import PainelPlano from "../componentes/PainelPlano";
 import BarrasCategoria from "../componentes/BarrasCategoria";
+import DrilldownCategoria from "../componentes/DrilldownCategoria";
 import SeletorMes from "../componentes/SeletorMes";
 import { useDados } from "../componentes/useDados";
 import { dataBR, hojeISO, mesAtual, reais } from "../formato";
@@ -16,6 +17,7 @@ export default function Dashboard() {
   const { dados: p, erro, recarregar } = useDados(() => api.painel(mes), [mes]);
   const aPagar = useDados(() => api.aPagar(30), []);
   const [pagando, setPagando] = useState<APagar | null>(null);
+  const [verItens, setVerItens] = useState<{ id: number; nome: string; tipo: "receita" | "despesa" } | null>(null);
   const hoje = hojeISO();
 
   return (
@@ -41,11 +43,13 @@ export default function Dashboard() {
           <section className="grade-2">
             <div className="cartao-painel">
               <h3>Receitas por categoria</h3>
-              <BarrasCategoria fatias={p.receitas_por_categoria} />
+              <BarrasCategoria fatias={p.receitas_por_categoria}
+                aoSelecionar={(f) => setVerItens({ id: f.categoria_id, nome: f.categoria, tipo: "receita" })} />
             </div>
             <div className="cartao-painel">
               <h3>Despesas por categoria</h3>
-              <BarrasCategoria fatias={p.despesas_por_categoria} />
+              <BarrasCategoria fatias={p.despesas_por_categoria}
+                aoSelecionar={(f) => setVerItens({ id: f.categoria_id, nome: f.categoria, tipo: "despesa" })} />
               <FixasVariaveis {...p.fixas_variaveis} />
             </div>
           </section>
@@ -116,6 +120,9 @@ export default function Dashboard() {
       )}
       {pagando && <PagarConta transacao={pagando} aoFechar={() => setPagando(null)}
         aoSalvar={() => { setPagando(null); aPagar.recarregar(); recarregar(); }} />}
+      {verItens && <DrilldownCategoria categoria={verItens} tipo={verItens.tipo}
+        periodo={{ competencia: mes }} aoFechar={() => setVerItens(null)}
+        aoAtualizar={recarregar} />}
     </>
   );
 }
