@@ -147,7 +147,10 @@ def ler_sefaz_html(html: str | bytes) -> dict:
     bruto = sum(i["valor_total_centavos"] for i in itens)
     desconto = total("desconto") or 0
     pagar = total("valor a pagar") or (total("valor total") or bruto) - desconto
-    _ratear_desconto(itens, desconto)
+    # Desconto só no total da nota NÃO é rateado nos itens: o preço de cada item
+    # continua o real (bom p/ a aba Preços) e o desconto entra como abatimento da
+    # nota no lançamento (ver cupons.lancar). Desconto POR ITEM, quando a nota traz,
+    # fica no próprio item.
 
     # Emitente e dados gerais.
     topo = sopa.find(class_="txtCenter")
@@ -179,15 +182,15 @@ def ler_sefaz_html(html: str | bytes) -> dict:
     }
 
 
-def _ratear_desconto(itens: list[dict], desconto: int) -> None:
-    """Desconto só no total: distribui proporcionalmente (centavos que sobram no maior item)."""
-    if desconto <= 0 or any(i.get("desconto_centavos") for i in itens):
-        return
-    bruto = sum(i["valor_total_centavos"] for i in itens) or 1
-    for i in itens:
-        i["desconto_centavos"] = desconto * i["valor_total_centavos"] // bruto
-    sobra = desconto - sum(i["desconto_centavos"] for i in itens)
-    max(itens, key=lambda i: i["valor_total_centavos"])["desconto_centavos"] += sobra
+def desconto_nota_centavos(cupom: dict) -> int:
+    """Parte do desconto que NÃO está nos itens (desconto só no total da nota).
+
+    Vira um abatimento da nota no lançamento (igual a pontos/crédito de loja), em vez
+    de ser rateada nos itens — assim o preço de cada item continua o real.
+    """
+    total = int(cupom.get("desconto_centavos") or 0)
+    por_item = sum(int(i.get("desconto_centavos") or 0) for i in cupom["itens"])
+    return max(total - por_item, 0)
 
 
 # --------------------------------------------------------------------------- SEFAZ (PDF)
@@ -279,7 +282,8 @@ def ler_sefaz_pdf(conteudo: bytes | str) -> dict:
 
     bruto = sum(i["valor_total_centavos"] for i in itens)
     desconto = _centavos(_valor_apos(linhas, "Valor Total dos Descontos", fim_itens) or "0")
-    _ratear_desconto(itens, desconto)
+    # Desconto do total não é rateado nos itens (preço real preservado); vira abatimento
+    # da nota no lançamento. Ver cupons.lancar.
 
     # Forma(s) de pagamento — a grande novidade deste formato.
     pagamentos: list[dict] = []
@@ -344,8 +348,11 @@ def normalizar_json(dados: dict) -> dict:
         except (KeyError, TypeError, ValueError) as e:
             raise CupomInvalido(f"Item {seq} incompleto: {e}") from e
     bruto = sum(i["valor_total_centavos"] for i in itens)
-    desconto = int(dados.get("desconto_centavos") or 0)
-    _ratear_desconto(itens, desconto)
+    # Desconto por item (quando a foto traz) fica no item; um desconto só no total
+    # NÃO é rateado — vira abatimento da nota no lançamento. O desconto da nota é, no
+    # mínimo, a soma dos descontos de item.
+    desconto_itens = sum(i["desconto_centavos"] for i in itens)
+    desconto = max(int(dados.get("desconto_centavos") or 0), desconto_itens)
     emit = dados.get("emitente") or {}
     return {
         "origem": dados.get("origem") or "foto",
@@ -356,9 +363,8 @@ def normalizar_json(dados: dict) -> dict:
         "numero": dados.get("numero"), "serie": dados.get("serie"), "emissao": dados.get("emissao"),
         "itens": itens,
         "valor_total_centavos": bruto,
-        "desconto_centavos": sum(i["desconto_centavos"] for i in itens),
-        "valor_pagar_centavos": int(dados.get("valor_pagar_centavos")
-                                    or bruto - sum(i["desconto_centavos"] for i in itens)),
+        "desconto_centavos": desconto,
+        "valor_pagar_centavos": int(dados.get("valor_pagar_centavos") or bruto - desconto),
     }
 
 
@@ -389,10 +395,15 @@ def ler_arquivo(nome: str, conteudo: bytes, *,
 
 # --------------------------------------------------------------------------- conferência
 def conferir(cupom: dict) -> dict:
-    """Controle de qualidade: itens − descontos devem bater com o valor a pagar."""
+    """Controle de qualidade: itens − descontos devem bater com o valor a pagar.
+
+    Desconto por item sai do próprio item; desconto só no total da nota entra aqui como
+    abatimento (não rateado nos itens, p/ preservar o preço real de cada produto)."""
     liquido = sum(i["valor_total_centavos"] - i["desconto_centavos"] for i in cupom["itens"])
-    diferenca = cupom["valor_pagar_centavos"] - liquido
-    return {"liquido_itens": liquido, "valor_pagar": cupom["valor_pagar_centavos"],
+    desc_nota = desconto_nota_centavos(cupom)
+    diferenca = cupom["valor_pagar_centavos"] - (liquido - desc_nota)
+    return {"liquido_itens": liquido, "desconto_nota": desc_nota,
+            "valor_pagar": cupom["valor_pagar_centavos"],
             "diferenca": diferenca, "confere": diferenca == 0}
 
 
@@ -577,17 +588,24 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
     if principal is None:
         raise RegraViolada("Escolha a categoria de pelo menos um item")
 
+    # Preço real de cada item (com o desconto DO ITEM, quando a nota traz). O desconto
+    # que vem só no total da nota NÃO é rateado nos itens: entra como abatimento da nota,
+    # igual aos pontos/crédito de loja. Assim o histórico de preços fica correto.
     valor = sum(i["valor_total_centavos"] - i["desconto_centavos"] for i in itens)
     if valor <= 0:
         raise RegraViolada("O valor líquido do cupom precisa ser maior que zero")
+    desc_nota = desconto_nota_centavos(cupom)   # desconto só do total (não dos itens)
+    if desc_nota >= valor:
+        raise RegraViolada("O desconto da nota não pode ser maior que o valor dos itens")
+    valor_pagar = valor - desc_nota             # total da nota a pagar (antes dos pontos)
     pontos = pago_pontos_centavos or 0
     if pontos < 0:
         raise RegraViolada("Os pontos de fidelidade não podem ser negativos")
-    if pontos >= valor:
+    if pontos >= valor_pagar:
         raise RegraViolada("Os pontos não podem cobrir o valor todo do cupom "
                            "(precisa sobrar algum valor em dinheiro)")
     cupom["pago_pontos_centavos"] = pontos      # fica registrado no leitura_json
-    valor_dinheiro = valor - pontos             # o que de fato sai da conta/cartão
+    valor_dinheiro = valor_pagar - pontos       # o que de fato sai da conta/cartão
     if data is None:
         data = (datetime.fromisoformat(cupom["emissao"]).date() if cupom.get("emissao") else date.today())
     emit = cupom.get("emitente") or {}
@@ -602,7 +620,7 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
             "INSERT INTO documento (tipo, arquivo, chave_nfce, estabelecimento_id, data_emissao, "
             "valor_total_centavos, status, leitura_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (cupom.get("tipo_documento") or "outro", arquivo or "(sem arquivo)", cupom.get("chave"),
-             loja, data.isoformat() if so_precos else cupom.get("emissao"), valor,
+             loja, data.isoformat() if so_precos else cupom.get("emissao"), valor_pagar,
              "revisado" if so_precos else "lancado", json.dumps(cupom, ensure_ascii=False))).lastrowid
     ids = [None] if so_precos else svc.criar(con, NovaTransacao(
         tipo="despesa_cartao" if cartao_id else "despesa",
@@ -619,5 +637,6 @@ def lancar(con: sqlite3.Connection, cupom: dict, *, conta_id: int | None = None,
               i["unidade"], i["preco_unitario_centavos"], i["desconto_centavos"],
               i["valor_total_centavos"], i["categoria_id"]) for i in itens])
     return {"documento_id": doc, "transacao_id": ids[0], "valor_centavos": valor_dinheiro,
-            "valor_documento_centavos": valor, "pago_pontos_centavos": pontos,
+            "valor_documento_centavos": valor_pagar, "valor_itens_centavos": valor,
+            "desconto_nota_centavos": desc_nota, "pago_pontos_centavos": pontos,
             "itens": len(itens), "categorias": len(usadas), "so_precos": so_precos}

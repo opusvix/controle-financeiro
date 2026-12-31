@@ -30,11 +30,27 @@ def test_pagina_sem_itens_explica_o_que_fazer():
         cupons.ler_sefaz_html("<html><div class='cf-turnstile'></div>captcha</html>")
 
 
-def test_desconto_no_total_e_rateado():
+def test_desconto_no_total_nao_suja_o_preco_do_item():
+    # Desconto que vem SÓ no total da nota (sem linha por item) não é rateado nos itens:
+    # o preço de cada produto continua o real (p/ a aba Preços) e o desconto entra como
+    # abatimento da nota. O fechamento (itens − desconto = a pagar) continua batendo.
     c = cupons.normalizar_json({"itens": [
         {"descricao": "A", "valor_total_centavos": 1000},
         {"descricao": "B", "valor_total_centavos": 333}], "desconto_centavos": 100})
-    assert [i["desconto_centavos"] for i in c["itens"]] == [76, 24]
+    assert [i["desconto_centavos"] for i in c["itens"]] == [0, 0]   # preço real intacto
+    assert c["desconto_centavos"] == 100                            # desconto fica na nota
+    assert c["valor_pagar_centavos"] == 1233
+    conf = cupons.conferir(c)
+    assert conf["desconto_nota"] == 100 and conf["confere"]
+
+
+def test_desconto_por_item_fica_no_item():
+    # Quando a nota traz desconto POR item, ele continua no próprio item (não é "nota").
+    c = cupons.normalizar_json({"itens": [
+        {"descricao": "A", "valor_total_centavos": 1000, "desconto_centavos": 80},
+        {"descricao": "B", "valor_total_centavos": 333, "desconto_centavos": 20}]})
+    assert [i["desconto_centavos"] for i in c["itens"]] == [80, 20]
+    assert cupons.desconto_nota_centavos(c) == 0
     assert c["valor_pagar_centavos"] == 1233 and cupons.conferir(c)["confere"]
 
 
@@ -181,8 +197,11 @@ def test_perim_30_itens_com_desconto_no_total():
     assert (c["valor_total_centavos"], c["desconto_centavos"], c["valor_pagar_centavos"]) == (38871, 1365, 37506)
     queijo = c["itens"][3]
     assert (queijo["quantidade_milesimos"], queijo["preco_unitario_centavos"], queijo["valor_total_centavos"]) == (458, 8950, 4099)
-    assert sum(i["desconto_centavos"] for i in c["itens"]) == 1365
-    assert cupons.conferir(c)["confere"]
+    # O desconto do total NÃO suja os itens: cada preço fica o real; o desconto fica na nota.
+    assert all(i["desconto_centavos"] == 0 for i in c["itens"])
+    assert cupons.desconto_nota_centavos(c) == 1365
+    conf = cupons.conferir(c)
+    assert conf["desconto_nota"] == 1365 and conf["confere"]
 
 
 def test_apagar_libera_cupom_e_sugere_pagamento(cliente):
@@ -378,3 +397,33 @@ def test_lanca_cupom_do_pdf_com_credito_da_loja(con):
     assert r["valor_documento_centavos"] == 10000      # nota cheia
     assert r["valor_centavos"] == 9000                 # o que saiu da conta (= parte no débito)
     assert r["pago_pontos_centavos"] == 1000
+
+
+def test_fechamento_perim_desconto_e_credito_loja(con):
+    """Cadeia completa (caso Perim 11/12): itens brutos − desconto da nota − crédito loja.
+
+    itens 484,25 − desconto da nota 26,11 = a pagar 458,14 − crédito loja 6,49 = 451,65.
+    O preço real de cada item fica intacto (ex.: espaguete 5,98 continua 5,98).
+    """
+    conta = con.execute("SELECT id FROM conta WHERE nome = 'Carteira'").fetchone()[0]
+    cat = con.execute("SELECT id FROM categoria LIMIT 1").fetchone()[0]
+    c = cupons.normalizar_json({
+        "itens": [{"descricao": f"ITEM {n}", "valor_total_centavos": v}
+                  for n, v in enumerate([47827, 598], start=1)] +   # resto + espaguete 5,98
+                 [{"descricao": "ITEM 3", "valor_total_centavos": 0}],
+        "desconto_centavos": 2611})
+    # Ajuste os totais p/ fechar em 484,25 (resto = 484,25 − 5,98).
+    assert c["valor_total_centavos"] == 48425 and c["desconto_centavos"] == 2611
+    assert c["valor_pagar_centavos"] == 45814            # 484,25 − 26,11
+    assert c["itens"][1]["valor_total_centavos"] == 598  # espaguete: preço real intacto
+    r = cupons.lancar(con, c, conta_id=conta,
+                      categorias={1: cat, 2: cat, 3: cat}, pago_pontos_centavos=649)
+    assert r["valor_itens_centavos"] == 48425            # itens brutos
+    assert r["desconto_nota_centavos"] == 2611           # abatimento da nota
+    assert r["valor_documento_centavos"] == 45814        # total a pagar
+    assert r["valor_centavos"] == 45165                  # o que saiu do cartão/conta
+    assert r["pago_pontos_centavos"] == 649
+    # O item do espaguete entra no banco pelo preço real (bom p/ a aba Preços).
+    esp = con.execute("SELECT valor_total_centavos, desconto_centavos FROM item "
+                      "WHERE documento_id = ? AND seq = 2", (r["documento_id"],)).fetchone()
+    assert (esp["valor_total_centavos"], esp["desconto_centavos"]) == (598, 0)
