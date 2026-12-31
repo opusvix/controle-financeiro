@@ -32,6 +32,54 @@ export default function Cadastros() {
     : <button className={`marca-fixa${c.fixa ? " sim" : ""}`} onClick={() => alternarFixa(c)}
         title="Clique para alternar entre despesa fixa e variável">{c.fixa ? "fixa" : "variável"}</button>;
 
+  const [editId, setEditId] = useState<number | null>(null);
+  const [nomeEdit, setNomeEdit] = useState("");
+
+  function comecarEdicao(c: Categoria) { setEditId(c.id); setNomeEdit(c.nome); setErro(null); }
+  async function salvarNome(c: Categoria) {
+    const nome = nomeEdit.trim();
+    if (!nome || nome === c.nome) { setEditId(null); return; }
+    try { await api.editarCategoria(c.id, { nome }); setEditId(null); setErro(null); categorias.recarregar(); }
+    catch (e) { setErro((e as Error).message); }
+  }
+  async function arquivar(c: Categoria, ativa: boolean) {
+    try { await api.editarCategoria(c.id, { ativa }); setErro(null); categorias.recarregar(); }
+    catch (e) { setErro((e as Error).message); }
+  }
+  async function apagar(c: Categoria) {
+    if (!confirm(`Apagar a categoria "${c.nome}"? Só dá certo se ela não tiver lançamentos nem `
+                 + `subcategorias — se tiver, arquive no lugar.`)) return;
+    try { await api.apagarCategoria(c.id); setErro(null); categorias.recarregar(); }
+    catch (e) { setErro((e as Error).message); }
+  }
+
+  // Uma categoria na árvore, com renomear / arquivar / apagar. A mãe passa herdaFixa.
+  const No = ({ c, herdaFixa }: { c: Categoria; herdaFixa?: boolean }) => (
+    <span className={`cat-no${c.ativa ? "" : " arquivada"}`}>
+      {editId === c.id ? (
+        <>
+          <input className="cat-rename" value={nomeEdit} autoFocus
+            onChange={(e) => setNomeEdit(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") salvarNome(c); if (e.key === "Escape") setEditId(null); }} />
+          <button className="link" onClick={() => salvarNome(c)}>Salvar</button>
+          <button className="link" onClick={() => setEditId(null)}>Cancelar</button>
+        </>
+      ) : (
+        <>
+          {c.nome}{!c.ativa && <span className="etiqueta"> arquivada</span>}
+          <Marca c={c} herdada={herdaFixa} />
+          <span className="cat-acoes">
+            <button className="link" onClick={() => comecarEdicao(c)} title="Renomear">✎</button>
+            {c.ativa
+              ? <button className="link" onClick={() => arquivar(c, false)} title="Arquivar">Arquivar</button>
+              : <button className="link" onClick={() => arquivar(c, true)} title="Reativar">Reativar</button>}
+            <button className="link perigo" onClick={() => apagar(c)} title="Apagar">Apagar</button>
+          </span>
+        </>
+      )}
+    </span>
+  );
+
   async function criarTag() {
     if (!novaTag.trim()) return;
     try { await api.criarTag({ nome: novaTag.trim() }); setNovaTag(""); setErro(null); tags.recarregar(); }
@@ -57,9 +105,9 @@ export default function Cadastros() {
               plano de saúde) dos gastos variáveis no Dashboard.</>}</p>
           <ul className="arvore">
             {maes.map((m) => (
-              <li key={m.id}><i style={{ background: m.cor }} />{m.nome}<Marca c={m} />
+              <li key={m.id}><i style={{ background: m.cor }} /><No c={m} />
                 <ul>{daVez.filter((c) => c.pai_id === m.id).map((c) => (
-                  <li key={c.id}>{c.nome}<Marca c={c} herdada={!!m.fixa} /></li>))}</ul>
+                  <li key={c.id}><No c={c} herdaFixa={!!m.fixa} /></li>))}</ul>
               </li>
             ))}
           </ul>
@@ -68,7 +116,7 @@ export default function Cadastros() {
               onChange={(e) => setNovaCat({ ...novaCat, nome: e.target.value })} />
             <select value={novaCat.pai_id} onChange={(e) => setNovaCat({ ...novaCat, pai_id: e.target.value })}>
               <option value="">(categoria principal)</option>
-              {maes.map((m) => <option key={m.id} value={m.id}>dentro de {m.nome}</option>)}
+              {maes.filter((m) => m.ativa).map((m) => <option key={m.id} value={m.id}>dentro de {m.nome}</option>)}
             </select>
             <button className="primario" onClick={criarCategoria}>Adicionar</button>
           </div>

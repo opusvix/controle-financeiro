@@ -153,6 +153,27 @@ def sugestoes_descricao(
     return sugestoes.descricoes(c, tipo, termo)
 
 
+@router.get("/transacoes/{id_}")
+def obter_transacao(id_: int, c=Depends(con)):
+    """Um lançamento só, no mesmo formato da lista (para abrir o editor pelo drill-down).
+    Declarado DEPOIS de /transacoes/sugestoes-descricao para não capturar aquela rota."""
+    sql = """
+        SELECT t.*, c.nome AS categoria, co.nome AS conta, ca.nome AS cartao,
+               COALESCE(c.fixa, 0) OR COALESCE(mae.fixa, 0) AS fixa,
+               (SELECT COUNT(*) FROM item i WHERE i.transacao_id = t.id) AS itens
+        FROM transacao t
+        LEFT JOIN categoria c ON c.id = t.categoria_id
+        LEFT JOIN categoria mae ON mae.id = c.pai_id
+        LEFT JOIN conta co ON co.id = t.conta_id
+        LEFT JOIN cartao ca ON ca.id = t.cartao_id
+        WHERE t.id = ?
+    """
+    r = c.execute(sql, (id_,)).fetchone()
+    if r is None:
+        raise HTTPException(404, "Lançamento não encontrado")
+    return dict(r)
+
+
 @router.post("/transacoes", status_code=201)
 def criar(dados: TransacaoIn, c=Depends(con)):
     try:
@@ -254,6 +275,29 @@ def dashboard(competencia: str | None = Query(default=None, pattern=COMPETENCIA)
     if not re.match(COMPETENCIA, competencia):
         raise HTTPException(422, "Competência inválida")
     return painel.resumo(c, competencia)
+
+
+@router.get("/categoria-detalhe")
+def categoria_detalhe(
+    categoria_id: int,
+    tipo: Literal["receita", "despesa"],
+    competencia: str | None = Query(default=None, pattern=COMPETENCIA),
+    ini: str | None = Query(default=None, pattern=DATA),
+    fim: str | None = Query(default=None, pattern=DATA),
+    c=Depends(con),
+):
+    """Linhas que compõem o total de uma categoria (drill-down "ver os itens").
+
+    Use competencia (um mês, como o Dashboard) OU ini/fim (um período, como os
+    Relatórios). O total devolvido bate com o número mostrado no gráfico.
+    """
+    if ini and fim:
+        if fim < ini:
+            raise HTTPException(422, "A data final não pode ser antes da inicial")
+    else:
+        competencia = competencia or f"{date.today():%Y-%m}"
+        ini, fim = painel._limites_mes(competencia)
+    return painel.detalhe_categoria(c, categoria_id, tipo, ini, fim)
 
 
 class OrcamentoIn(BaseModel):

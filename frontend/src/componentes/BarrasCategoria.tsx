@@ -32,7 +32,9 @@ function coresDistintas(cores: string[]): string[] {
 }
 
 /** Gráfico de COLUNAS por categoria (substitui a rosca, que embolava com muitas categorias). */
-export default function BarrasCategoria({ fatias }: { fatias: Fatia[] }) {
+export default function BarrasCategoria({ fatias, aoSelecionar }: {
+  fatias: Fatia[]; aoSelecionar?: (f: Fatia) => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const tema = useTema();
   const ordenadas = [...fatias].sort((a, b) => b.total - a.total);
@@ -72,6 +74,10 @@ export default function BarrasCategoria({ fatias }: { fatias: Fatia[] }) {
         label: { show: poucos, position: "top", color: c.suave, formatter: (p: { value: number }) => curto(p.value) },
       }],
     });
+    if (aoSelecionar) {
+      grafico.getZr().setCursorStyle("pointer");
+      grafico.on("click", (p: { dataIndex: number }) => aoSelecionar(ordenadas[p.dataIndex]));
+    }
     const redimensionar = () => grafico.resize();
     window.addEventListener("resize", redimensionar);
     return () => { window.removeEventListener("resize", redimensionar); grafico.dispose(); };
@@ -83,7 +89,9 @@ export default function BarrasCategoria({ fatias }: { fatias: Fatia[] }) {
       <div ref={ref} className="barras-grafico" />
       <ul className="legenda">
         {ordenadas.map((f, i) => (
-          <li key={f.categoria_id}><i style={{ background: cores[i] }} />{f.categoria}
+          <li key={f.categoria_id} className={aoSelecionar ? "clicavel" : undefined}
+              onClick={aoSelecionar ? () => aoSelecionar(f) : undefined}>
+            <i style={{ background: cores[i] }} />{f.categoria}
             <span>{reais(f.total)}</span></li>
         ))}
       </ul>

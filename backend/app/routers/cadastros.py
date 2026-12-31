@@ -114,12 +114,20 @@ def editar_cartao(id_: int, dados: CartaoIn, c=Depends(con)):
 
 
 @router.get("/categorias")
-def listar_categorias(tipo: Literal["receita", "despesa"] | None = None, c=Depends(con)):
+def listar_categorias(tipo: Literal["receita", "despesa"] | None = None,
+                      incluir_arquivadas: bool = True, c=Depends(con)):
+    """Lista as categorias. Por padrão traz também as arquivadas (ativa=0), para a
+    tela de Cadastros; os seletores de novo lançamento pedem incluir_arquivadas=false."""
+    where = []
+    args: list = []
     if tipo:
-        return _linhas(c, "SELECT * FROM categoria WHERE tipo = ? ORDER BY COALESCE(pai_id, id), "
-                          "pai_id IS NOT NULL, nome", tipo)
-    return _linhas(c, "SELECT * FROM categoria ORDER BY tipo, COALESCE(pai_id, id), "
-                      "pai_id IS NOT NULL, nome")
+        where.append("tipo = ?")
+        args.append(tipo)
+    if not incluir_arquivadas:
+        where.append("ativa = 1")
+    clausula = ("WHERE " + " AND ".join(where)) if where else ""
+    return _linhas(c, f"SELECT * FROM categoria {clausula} ORDER BY tipo, COALESCE(pai_id, id), "
+                      "pai_id IS NOT NULL, nome", *args)
 
 
 @router.post("/categorias", status_code=201)
@@ -133,12 +141,76 @@ def criar_categoria(dados: CategoriaIn, c=Depends(con)):
 
 
 class CategoriaEdicao(BaseModel):
-    fixa: bool
+    # Todos opcionais: envia só o que muda. Não dá para mudar tipo nem pai_id
+    # (isso mexeria no histórico e no modelo de 2 níveis), só o conteúdo da categoria.
+    nome: str | None = Field(default=None, min_length=1)
+    icone: str | None = None
+    cor: str | None = None
+    fixa: bool | None = None
+    ativa: bool | None = None
+
+
+def _em_uso(c: sqlite3.Connection, id_: int) -> dict:
+    """Quantos lançamentos, itens de cupom e subcategorias dependem da categoria."""
+    return {
+        "transacoes": c.execute("SELECT COUNT(*) FROM transacao WHERE categoria_id = ?",
+                                (id_,)).fetchone()[0],
+        "itens": c.execute("SELECT COUNT(*) FROM item WHERE categoria_id = ?", (id_,)).fetchone()[0],
+        "subcategorias": c.execute("SELECT COUNT(*) FROM categoria WHERE pai_id = ?",
+                                   (id_,)).fetchone()[0],
+    }
 
 
 @router.patch("/categorias/{id_}")
 def editar_categoria(id_: int, dados: CategoriaEdicao, c=Depends(con)):
-    return _gravar(c, "categoria", {"fixa": int(dados.fixa)}, id_)
+    """Edita uma categoria existente: renomear, trocar cor/ícone, marcar fixa, arquivar.
+    Arquivar (ativa=false) tira a categoria dos seletores de novo lançamento mas
+    mantém o histórico. Não muda tipo nem posição na hierarquia."""
+    atual = c.execute("SELECT * FROM categoria WHERE id = ?", (id_,)).fetchone()
+    if atual is None:
+        raise HTTPException(404, "Categoria não encontrada")
+    campos: dict = {}
+    if dados.nome is not None:
+        nome = dados.nome.strip()
+        existe = c.execute(
+            "SELECT 1 FROM categoria WHERE nome = ? AND tipo = ? "
+            "AND pai_id IS ? AND id <> ?",
+            (nome, atual["tipo"], atual["pai_id"], id_)).fetchone()
+        if existe:
+            raise HTTPException(409, "Já existe uma categoria com esse nome nesse nível.")
+        campos["nome"] = nome
+    if dados.icone is not None:
+        campos["icone"] = dados.icone
+    if dados.cor is not None:
+        campos["cor"] = dados.cor
+    if dados.fixa is not None:
+        campos["fixa"] = int(dados.fixa)
+    if dados.ativa is not None:
+        campos["ativa"] = int(dados.ativa)
+    if not campos:
+        return dict(atual)
+    return _gravar(c, "categoria", campos, id_)
+
+
+@router.delete("/categorias/{id_}", status_code=204)
+def apagar_categoria(id_: int, c=Depends(con)):
+    """Apaga de vez — só quando nada depende da categoria. Se houver lançamentos,
+    itens ou subcategorias, não apaga: a tela oferece arquivar no lugar."""
+    atual = c.execute("SELECT id FROM categoria WHERE id = ?", (id_,)).fetchone()
+    if atual is None:
+        raise HTTPException(404, "Categoria não encontrada")
+    uso = _em_uso(c, id_)
+    if any(uso.values()):
+        partes = []
+        if uso["transacoes"] or uso["itens"]:
+            partes.append(f"{uso['transacoes'] + uso['itens']} lançamento(s)")
+        if uso["subcategorias"]:
+            partes.append(f"{uso['subcategorias']} subcategoria(s)")
+        raise HTTPException(
+            409, f"Esta categoria tem {' e '.join(partes)}. Arquive-a em vez de apagar, "
+                 "ou mova os lançamentos para outra categoria antes.")
+    with c:
+        c.execute("DELETE FROM categoria WHERE id = ?", (id_,))
 
 
 @router.get("/tags")

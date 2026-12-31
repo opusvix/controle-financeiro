@@ -4,6 +4,7 @@ import { GridComponent, LegendComponent, TooltipComponent } from "echarts/compon
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Relatorio, type RelatorioCategoria, type RelatorioMes } from "../api";
+import DrilldownCategoria from "../componentes/DrilldownCategoria";
 import { useDados } from "../componentes/useDados";
 import { dataBR, reais } from "../formato";
 
@@ -104,6 +105,7 @@ function SeletorPeriodo({ filtro, aoMudar }: { filtro: Filtro; aoMudar: (f: Filt
 }
 
 function Conteudo({ dados }: { dados: Relatorio }) {
+  const [verItens, setVerItens] = useState<{ id: number; nome: string } | null>(null);
   const r = dados.resumo;
   const poupanca = r.taxa_poupanca_pct;
   return (
@@ -136,7 +138,12 @@ function Conteudo({ dados }: { dados: Relatorio }) {
           <tbody>
             {dados.por_categoria.map((c) => (
               <tr key={c.categoria_id}>
-                <td><i className="ponto" style={{ background: c.cor }} /> {c.categoria}</td>
+                <td>
+                  <button className="link-categoria"
+                    onClick={() => setVerItens({ id: c.categoria_id, nome: c.categoria })}>
+                    <i className="ponto" style={{ background: c.cor }} /> {c.categoria}
+                  </button>
+                </td>
                 <td className="num">{reais(c.total)}</td>
                 <td className="num">{pct(c.pct)}</td>
                 <td className="num">{reais(Math.round(c.total / r.meses))}</td>
@@ -163,6 +170,8 @@ function Conteudo({ dados }: { dados: Relatorio }) {
         pela data da compra). As despesas seguem a mesma conta do Dashboard: compras de cartão entram pela
         data da compra e estornos abatem a categoria.
       </p>
+      {verItens && dados && <DrilldownCategoria categoria={verItens} tipo="despesa"
+        periodo={{ ini: dados.ini, fim: dados.fim }} aoFechar={() => setVerItens(null)} />}
     </>
   );
 }

@@ -12,7 +12,17 @@ export type Cartao = {
 };
 export type Categoria = {
   id: number; nome: string; tipo: "receita" | "despesa"; pai_id: number | null; cor: string;
-  fixa: number;
+  fixa: number; ativa: number; icone: string | null;
+};
+export type ItemDetalhe = {
+  transacao_id: number; data: string; descricao: string; valor_centavos: number;
+  conta: string | null; cartao: string | null; pago: number; origem: "transacao" | "item";
+};
+export type CategoriaDetalhe = {
+  categoria_id: number; tipo: "receita" | "despesa"; ini: string; fim: string;
+  categoria: string; total: number;
+  subcategorias: { categoria_id: number; categoria: string; cor: string;
+                   total: number; itens: ItemDetalhe[] }[];
 };
 export type Tag = { id: number; nome: string; cor: string };
 export type Instituicao = { id: number; nome: string; codigo: string | null };
@@ -368,12 +378,24 @@ export const api = {
   cartoes: () => chamar<Cartao[]>("/api/cartoes"),
   salvarCartao: (d: Partial<Cartao>, id?: number) =>
     chamar<Cartao>(id ? `/api/cartoes/${id}` : "/api/cartoes", enviar(id ? "PUT" : "POST", d)),
-  categorias: () => chamar<Categoria[]>("/api/categorias"),
+  categorias: (incluirArquivadas = true) =>
+    chamar<Categoria[]>(`/api/categorias?incluir_arquivadas=${incluirArquivadas}`),
   criarCategoria: (d: Partial<Categoria>) => chamar<Categoria>("/api/categorias", enviar("POST", d)),
-  editarCategoria: (id: number, d: { fixa: boolean }) =>
+  editarCategoria: (id: number, d: Partial<{ nome: string; cor: string; icone: string;
+                                              fixa: boolean; ativa: boolean }>) =>
     chamar<Categoria>(`/api/categorias/${id}`, enviar("PATCH", d)),
+  apagarCategoria: (id: number) =>
+    chamar<void>(`/api/categorias/${id}`, { method: "DELETE" }),
+  categoriaDetalhe: (p: { categoria_id: number; tipo: "receita" | "despesa" }
+                        & ({ competencia: string } | { ini: string; fim: string })) => {
+    const q = new URLSearchParams({ categoria_id: String(p.categoria_id), tipo: p.tipo });
+    if ("competencia" in p) q.set("competencia", p.competencia);
+    else { q.set("ini", p.ini); q.set("fim", p.fim); }
+    return chamar<CategoriaDetalhe>(`/api/categoria-detalhe?${q}`);
+  },
   tags: () => chamar<Tag[]>("/api/tags"),
   criarTag: (d: Partial<Tag>) => chamar<Tag>("/api/tags", enviar("POST", d)),
+  transacao: (id: number) => chamar<Transacao>(`/api/transacoes/${id}`),
   transacoes: (comp: string) => chamar<Transacao[]>(`/api/transacoes?competencia=${comp}`),
   transacoesFiltradas: (f: FiltroTransacoes) => chamar<Transacao[]>(`/api/transacoes?${qsFiltro(f)}`),
   filtrosSalvos: () => chamar<FiltroSalvo[]>("/api/filtros"),

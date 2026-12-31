@@ -2,6 +2,7 @@ import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type FiltroTransacoes as Filtro, type Transacao } from "../api";
 import CampoDescricao from "../componentes/CampoDescricao";
+import DrilldownCategoria, { type Periodo } from "../componentes/DrilldownCategoria";
 import EditarTransacao from "../componentes/EditarTransacao";
 import FiltroTransacoes from "../componentes/FiltroTransacoes";
 import SeletorCategoria from "../componentes/SeletorCategoria";
@@ -57,6 +58,16 @@ export default function Transacoes() {
   const [escolhendo, setEscolhendo] = useState(false);
   const [editando, setEditando] = useState<Transacao | null>(null);
   const [pagando, setPagando] = useState<Transacao | null>(null);
+  const [verItens, setVerItens] = useState<{ id: number; nome: string; tipo: "receita" | "despesa" } | null>(null);
+  const periodoAtual: Periodo = filtro?.ini && filtro?.fim
+    ? { ini: filtro.ini, fim: filtro.fim }
+    : { competencia: filtro?.competencia ?? mes };
+  const drill = (t: Transacao) => {
+    const tipo = t.tipo === "receita" ? "receita"
+      : ["despesa", "despesa_cartao", "credito_cartao"].includes(t.tipo) ? "despesa" : null;
+    if (t.categoria_id && t.categoria && tipo)
+      setVerItens({ id: t.categoria_id, nome: t.categoria, tipo });
+  };
   const [agrupar, setAgrupar] = useState(true);
   const [abertos, setAbertos] = useState<number[]>([]);
   const alternar = (id: number) => setAbertos(abertos.includes(id) ? abertos.filter((x) => x !== id) : [...abertos, id]);
@@ -139,7 +150,9 @@ export default function Transacoes() {
               <td>{dataBR(t.data)}</td>
               <td>{t.descricao}{t.recorrencia_id && <span className="repete" title="Repete todo mês"> ↻</span>}
                 {t.tags && <small className="tags"> {t.tags}</small>}</td>
-              <td>{t.categoria ?? (t.itens ? `${t.itens} itens` : TIPOS.find((x) => x.tipo === t.tipo)?.nome ?? "—")}</td>
+              <td>{t.categoria
+                ? <button className="link-categoria" onClick={() => drill(t)}>{t.categoria}</button>
+                : (t.itens ? `${t.itens} itens` : TIPOS.find((x) => x.tipo === t.tipo)?.nome ?? "—")}</td>
               <td>{t.conta ?? t.cartao}</td>
               <td className={`num ${efeito(t) > 0 ? "pos" : "neg"}`}>{reais(efeito(t) * t.valor_centavos)}</td>
               <td className="acoes"><button className="link" onClick={() => setEditando(t)}>Editar</button>
@@ -229,6 +242,8 @@ export default function Transacoes() {
         aoSalvar={() => { setPagando(null); recarregar(); }} />}
       {novo && <FormTransacao tipo={novo} aoFechar={() => setNovo(null)}
         aoSalvar={(continuar) => { if (!continuar) setNovo(null); lista.recarregar(); painel.recarregar(); }} />}
+      {verItens && <DrilldownCategoria categoria={verItens} tipo={verItens.tipo}
+        periodo={periodoAtual} aoFechar={() => setVerItens(null)} aoAtualizar={recarregar} />}
     </>
   );
 }
